@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>シンプル勤怠打刻システム（日次CSV・申請承認・締め日対応）</title>
+  <meta name="robots" content="noindex, nofollow">
+  <title>シンプル勤怠打刻システム（日次CSV・申請承認・定休日設定・朝5時切替対応）</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google Fonts: Noto Sans JP & Roboto Mono -->
@@ -219,7 +220,7 @@
                 <span>タイムカード日次CSV出力（timecard形式）</span>
               </h2>
               <p class="text-xs sm:text-sm text-slate-500 mt-1">
-                集計期間：<span id="csv-period-range-label" class="font-bold text-slate-800">2026-12-01 〜 2026-12-31</span>（締め日設定に自動連動）
+                集計期間：<span id="csv-period-range-label" class="font-bold text-slate-800">2026-12-01 〜 2026-12-31</span> ／ 定休日設定：<span id="csv-holidays-label" class="font-bold text-blue-700">定休日なし（全曜日営業）</span>
               </p>
             </div>
             <button onclick="exportDailyTimecardCSV()" class="btn-press bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-3.5 rounded-xl shadow-md flex items-center justify-center gap-2 text-base">
@@ -293,7 +294,7 @@
           <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <h2 class="text-lg font-bold text-slate-900">従業員からの勤怠申請一覧・承認</h2>
-              <p class="text-xs text-slate-500">タブレットから申請された有給休暇・半休・欠勤・遅刻・早退を確認し、「承認」すると日次勤怠とCSV出力に自動反映されます。</p>
+              <p class="text-xs text-slate-500">タブレットから申請された有給休暇・半休・欠勤・遅刻・早退・忘刻（出勤/退勤）を確認し、「承認」すると日次勤怠とCSV出力に自動反映されます。</p>
             </div>
             <div class="flex items-center gap-2">
               <select id="filter-approval-status" onchange="renderApprovalsTable()" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
@@ -430,13 +431,47 @@
       <!-- サブビュー D: システム設定・テストデータ -->
       <div id="admin-sub-system" class="hidden space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- 勤怠計算・締め日ルール設定 -->
+          <!-- 勤怠計算・締め日・定休日ルール設定 -->
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
             <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
               <i data-lucide="sliders-horizontal" class="w-5 h-5 text-blue-600"></i>
-              <span>勤怠計算・締め日・休憩控除ルール</span>
+              <span>勤怠計算・締め日・定休日・休憩ルール</span>
             </h3>
             <div class="space-y-3 text-sm">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">店舗・会社の定休日（未打刻日を「休」扱いにする曜日）</label>
+                <div class="flex flex-wrap gap-1.5 pt-0.5" id="holiday-weekdays-selector">
+                  <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-xs">
+                    <input type="checkbox" name="holiday-day" value="0" class="rounded text-blue-600">
+                    <span class="text-rose-600">日</span>
+                  </label>
+                  <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-xs">
+                    <input type="checkbox" name="holiday-day" value="1" class="rounded text-blue-600">
+                    <span>月</span>
+                  </label>
+                  <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-xs">
+                    <input type="checkbox" name="holiday-day" value="2" class="rounded text-blue-600">
+                    <span>火</span>
+                  </label>
+                  <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-xs">
+                    <input type="checkbox" name="holiday-day" value="3" class="rounded text-blue-600">
+                    <span>水</span>
+                  </label>
+                  <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-xs">
+                    <input type="checkbox" name="holiday-day" value="4" class="rounded text-blue-600">
+                    <span>木</span>
+                  </label>
+                  <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-xs">
+                    <input type="checkbox" name="holiday-day" value="5" class="rounded text-blue-600">
+                    <span>金</span>
+                  </label>
+                  <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-xs">
+                    <input type="checkbox" name="holiday-day" value="6" class="rounded text-blue-600">
+                    <span class="text-blue-600">土</span>
+                  </label>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-1">※すべて外すと「定休日なし（土日も含め毎日営業）」として扱われます。水曜定休のお店なら「水」だけにチェックを入れてください。</p>
+              </div>
               <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1">給与計算の締め日</label>
                 <select id="setting-closing-day" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold bg-white">
@@ -479,7 +514,7 @@
               <i data-lucide="sparkles" class="w-5 h-5 text-amber-500"></i>
               <span>動作確認用サンプルデータ</span>
             </h3>
-            <p class="text-xs text-slate-500">現在選択中の月度（<span id="sample-target-month-label" class="font-bold"></span>）に対して、全従業員分の出退勤テストデータを自動生成します。</p>
+            <p class="text-xs text-slate-500">現在選択中の月度（<span id="sample-target-month-label" class="font-bold"></span>）に対して、定休日設定に合わせたテストデータを自動生成します。</p>
             <div class="flex flex-wrap gap-2 pt-2">
               <button onclick="generateSampleMonthData()" class="bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5">
                 <i data-lucide="database" class="w-4 h-4"></i>
@@ -581,7 +616,7 @@
           <div>
             <span class="font-bold">退勤の押し忘れがあります：</span>
             <span id="modal-unclosed-dates" class="font-mono font-bold"></span>
-            <span class="block text-[11px] text-rose-700 mt-0.5">※本日の出勤打刻はそのまま行えます。過去日の退勤時刻は管理者へ修正依頼してください。</span>
+            <span class="block text-[11px] text-rose-700 mt-0.5">※本日の出勤打刻はそのまま行えます。下の「申請」から「忘刻（退勤）」を送ることができます。</span>
           </div>
         </div>
 
@@ -631,7 +666,7 @@
         <div class="grid grid-cols-2 gap-2.5 pt-1 border-t border-slate-100">
           <button type="button" onclick="openEmpRequestStep()" class="btn-press py-3 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5">
             <i data-lucide="file-plus-2" class="w-4 h-4"></i>
-            <span>有給・遅刻・欠勤を申請</span>
+            <span>有給・遅刻・忘刻を申請</span>
           </button>
           <button type="button" onclick="openEmpHistoryStep()" class="btn-press py-3 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5">
             <i data-lucide="calendar-check" class="w-4 h-4"></i>
@@ -649,7 +684,7 @@
         <div class="flex items-center justify-between border-b border-slate-100 pb-2">
           <h4 class="text-base font-bold text-slate-900 flex items-center gap-1.5">
             <i data-lucide="file-plus-2" class="w-5 h-5 text-indigo-600"></i>
-            <span>休暇・遅刻・早退の申請</span>
+            <span>休暇・遅刻・早退・忘刻の申請</span>
           </h4>
           <button type="button" onclick="backToEmpActionsStep()" class="text-xs font-bold text-blue-600 hover:underline">← 打刻へ戻る</button>
         </div>
@@ -663,6 +698,8 @@
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">申請区分</label>
               <select id="emp-req-type" onchange="onEmpReqTypeChange()" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold bg-white">
+                <option value="忘刻（出勤）">忘刻（出勤）</option>
+                <option value="忘刻（退勤）">忘刻（退勤）</option>
                 <option value="有給">有給休暇（終日）</option>
                 <option value="午前半休">午前半休</option>
                 <option value="午後半休">午後半休</option>
@@ -681,7 +718,7 @@
 
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-1">理由・連絡事項</label>
-            <input type="text" id="emp-req-reason" maxlength="80" placeholder="例：私用のため、通院のため、電車遅延 など" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
+            <input type="text" id="emp-req-reason" maxlength="80" placeholder="例：打刻忘れのため、私用のため、電車遅延 など" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
           </div>
         </div>
 
@@ -871,6 +908,9 @@
     function getCategoryBadgeClass(cat) {
       const normalized = normalizeCategoryName(cat);
       switch (normalized) {
+        case '忘刻（出勤）':
+        case '忘刻（退勤）':
+          return 'bg-purple-50 text-purple-700 border-purple-200';
         case '有給':
           return 'bg-emerald-50 text-emerald-700 border-emerald-200';
         case '午前半休':
@@ -910,7 +950,8 @@
       leaveRequests: [],
       settings: {
         closingDay: 'end',
-        breakMode: 'manual'
+        breakMode: 'manual',
+        holidayWeekdays: [] // 店舗・飲食店向けに初期値は定休日なし（全曜日営業）
       },
       lastBackupAt: null
     };
@@ -952,7 +993,8 @@
           if (parsed && parsed.settings) {
             appState.settings = {
               closingDay: parsed.settings.closingDay || 'end',
-              breakMode: parsed.settings.breakMode || 'manual'
+              breakMode: parsed.settings.breakMode || 'manual',
+              holidayWeekdays: Array.isArray(parsed.settings.holidayWeekdays) ? parsed.settings.holidayWeekdays : []
             };
           }
           if (parsed && parsed.lastBackupAt) {
@@ -973,9 +1015,24 @@
     }
 
     // =========================================================================
-    // 2. 日時ユーティリティ・締め日期間計算・労働時間計算ロジック（朝5時営業日切替対応）
+    // 2. 日時ユーティリティ・締め日期間計算・定休日判定・労働時間計算（朝5時切替）
     // =========================================================================
-    const BUSINESS_DAY_CUTOFF_HOUR = 5; // 朝5:00を営業日の切り替え時刻とする（0:00〜4:59は前日営業日扱い）
+    const BUSINESS_DAY_CUTOFF_HOUR = 5;
+
+    function isHolidayWeekday(dayOfWeek) {
+      const holidays = Array.isArray(appState.settings?.holidayWeekdays)
+        ? appState.settings.holidayWeekdays
+        : [];
+      return holidays.includes(Number(dayOfWeek));
+    }
+
+    function getHolidayWeekdaysDescription() {
+      const holidays = Array.isArray(appState.settings?.holidayWeekdays)
+        ? [...appState.settings.holidayWeekdays].sort((a, b) => a - b)
+        : [];
+      if (holidays.length === 0) return '定休日なし（全曜日営業）';
+      return holidays.map(d => WEEKDAYS_JP[d] + '曜').join('・') + '定休';
+    }
 
     function getBusinessDateObj(now = new Date()) {
       return new Date(now.getTime() - BUSINESS_DAY_CUTOFF_HOUR * 60 * 60 * 1000);
@@ -1484,8 +1541,15 @@
 
     function openEmpRequestStep() {
       if (!selectedEmpIdForModal || !isEmpPinAuthenticated) return;
-      document.getElementById('emp-req-date').value = getTodayStr();
-      document.getElementById('emp-req-type').value = '有給';
+      const unclosedPast = getUnclosedPastRecords(selectedEmpIdForModal);
+      if (unclosedPast.length > 0) {
+        const latestUnclosed = unclosedPast.sort((a, b) => b.date.localeCompare(a.date))[0];
+        document.getElementById('emp-req-date').value = latestUnclosed.date;
+        document.getElementById('emp-req-type').value = '忘刻（退勤）';
+      } else {
+        document.getElementById('emp-req-date').value = getTodayStr();
+        document.getElementById('emp-req-type').value = '忘刻（出勤）';
+      }
       document.getElementById('emp-req-time').value = '';
       document.getElementById('emp-req-reason').value = '';
       onEmpReqTypeChange();
@@ -1501,14 +1565,22 @@
       const timeLabel = document.getElementById('emp-req-time-label');
       const timeInput = document.getElementById('emp-req-time');
 
-      if (reqType === '遅刻') {
+      if (reqType === '忘刻（出勤）') {
+        timeWrap.classList.remove('hidden');
+        timeLabel.textContent = '実際の出勤時刻（打刻忘れ時刻）';
+        timeInput.value = '17:00';
+      } else if (reqType === '忘刻（退勤）') {
+        timeWrap.classList.remove('hidden');
+        timeLabel.textContent = '実際の退勤時刻（打刻忘れ時刻）';
+        timeInput.value = '23:00';
+      } else if (reqType === '遅刻') {
         timeWrap.classList.remove('hidden');
         timeLabel.textContent = '出社予定時刻';
-        if (!timeInput.value) timeInput.value = '10:00';
+        timeInput.value = '10:00';
       } else if (reqType === '早退') {
         timeWrap.classList.remove('hidden');
         timeLabel.textContent = '早退予定時刻';
-        if (!timeInput.value) timeInput.value = '15:00';
+        timeInput.value = '15:00';
       } else {
         timeWrap.classList.add('hidden');
         timeInput.value = '';
@@ -1527,6 +1599,11 @@
 
       if (!date) {
         showToast('対象日を選択してください', 'alert-circle', 'text-amber-400');
+        return;
+      }
+
+      if ((type === '忘刻（出勤）' || type === '忘刻（退勤）') && !timeStr) {
+        showToast('忘刻申請の場合は時刻を入力してください', 'alert-circle', 'text-amber-400');
         return;
       }
 
@@ -1565,9 +1642,9 @@
       period.dates.forEach(dObj => {
         if (dObj.dateStr > todayStr) return;
         const rec = appState.records.find(r => r.empId === emp.id && r.date === dObj.dateStr);
-        const isWeekend = (dObj.dayOfWeek === 0 || dObj.dayOfWeek === 6);
+        const isHoliday = isHolidayWeekday(dObj.dayOfWeek);
 
-        if (!rec && isWeekend) return;
+        if (!rec && isHoliday) return;
 
         const cat = rec ? normalizeCategoryName(rec.category) : '未打刻';
         const m = rec ? calculateDailyMetrics(rec, emp.scheduledHours) : { workMins: 0, overtimeMins: 0 };
@@ -1736,6 +1813,10 @@
         document.getElementById('admin-pin-input').value = appState.adminPin;
         document.getElementById('setting-closing-day').value = appState.settings?.closingDay || 'end';
         document.getElementById('setting-break-mode').value = appState.settings?.breakMode || 'manual';
+        const holidayDays = Array.isArray(appState.settings?.holidayWeekdays) ? appState.settings.holidayWeekdays : [];
+        document.querySelectorAll('input[name="holiday-day"]').forEach(cb => {
+          cb.checked = holidayDays.includes(Number(cb.value));
+        });
         document.getElementById('sample-target-month-label').textContent = document.getElementById('target-month').value;
         document.getElementById('last-backup-label').textContent = appState.lastBackupAt
           ? new Date(appState.lastBackupAt).toLocaleString('ja-JP')
@@ -1798,7 +1879,7 @@
 
         period.dates.forEach(dObj => {
           const rec = appState.records.find(r => r.empId === emp.id && r.date === dObj.dateStr);
-          const isWeekend = (dObj.dayOfWeek === 0 || dObj.dayOfWeek === 6);
+          const isHoliday = isHolidayWeekday(dObj.dayOfWeek);
 
           if (!rec) {
             rows.push({
@@ -1812,7 +1893,7 @@
               workMins: 0,
               overtimeMins: 0,
               lateNightMins: 0,
-              status: isWeekend ? '休' : '未打刻'
+              status: isHoliday ? '休' : '未打刻'
             });
             return;
           }
@@ -1831,7 +1912,7 @@
 
           let csvStatus = cat;
           if (!isNonWorking && !rec.clockIn && !rec.clockOut) {
-            csvStatus = isWeekend ? '休' : '未打刻';
+            csvStatus = isHoliday ? '休' : '未打刻';
           } else if (!isNonWorking && rec.clockIn && !rec.clockOut) {
             csvStatus = '退勤忘れ';
           }
@@ -1869,6 +1950,9 @@
 
       const rangeLabel = document.getElementById('csv-period-range-label');
       if (rangeLabel) rangeLabel.textContent = `${period.startStr} 〜 ${period.endStr}`;
+
+      const holidaysLabel = document.getElementById('csv-holidays-label');
+      if (holidaysLabel) holidaysLabel.textContent = getHolidayWeekdaysDescription();
 
       const totalRowsLabel = document.getElementById('csv-total-rows-label');
       if (totalRowsLabel) totalRowsLabel.textContent = `全 ${rows.length} 行`;
@@ -2042,18 +2126,35 @@
       const req = (appState.leaveRequests || []).find(r => r.id === reqId);
       if (!req) return;
 
+      const emp = appState.employees.find(e => e.id === req.empId);
       req.status = 'APPROVED';
-      const cat = normalizeCategoryName(req.type);
+      const isForgotClockIn = req.type === '忘刻（出勤）';
+      const isForgotClockOut = req.type === '忘刻（退勤）';
+      const isForgotPunch = isForgotClockIn || isForgotClockOut;
+
+      const cat = isForgotPunch ? '通常勤務' : normalizeCategoryName(req.type);
       const isNonWorking = NON_WORKING_CATEGORIES.includes(cat);
       const noteText = `[申請承認] ${req.type}${req.timeStr ? ' (' + req.timeStr + ')' : ''}${req.reason ? ' : ' + req.reason : ''}`;
 
       let existingRec = appState.records.find(r => r.empId === req.empId && r.date === req.date);
       if (existingRec) {
-        existingRec.category = cat;
+        if (!isForgotPunch) {
+          existingRec.category = cat;
+        }
         if (isNonWorking) {
           existingRec.clockIn = '';
           existingRec.clockOut = '';
           existingRec.breakMinutes = 0;
+          existingRec.status = 'FINISHED';
+        } else if (isForgotClockIn && req.timeStr) {
+          existingRec.clockIn = req.timeStr;
+          existingRec.status = existingRec.clockOut ? 'FINISHED' : 'WORKING';
+        } else if (isForgotClockOut && req.timeStr) {
+          existingRec.clockOut = req.timeStr;
+          if (appState.settings?.breakMode === 'auto' && (!existingRec.breakMinutes || Number(existingRec.breakMinutes) === 0)) {
+            const m = calculateDailyMetrics(existingRec, emp ? emp.scheduledHours : 8.0);
+            existingRec.breakMinutes = m.breakMins;
+          }
           existingRec.status = 'FINISHED';
         } else if (cat === '遅刻' && req.timeStr && !existingRec.clockIn) {
           existingRec.clockIn = req.timeStr;
@@ -2066,7 +2167,11 @@
         let clockIn = '';
         let clockOut = '';
         if (!isNonWorking) {
-          if (cat === '午前半休') {
+          if (isForgotClockIn) {
+            clockIn = req.timeStr || '';
+          } else if (isForgotClockOut) {
+            clockOut = req.timeStr || '';
+          } else if (cat === '午前半休') {
             clockIn = '13:00';
             clockOut = '18:00';
           } else if (cat === '午後半休') {
@@ -2080,6 +2185,7 @@
             clockOut = req.timeStr || '15:00';
           }
         }
+        const status = isNonWorking || clockOut ? 'FINISHED' : (clockIn ? 'WORKING' : 'UNSTARTED');
         appState.records.push({
           id: 'rec_req_' + Date.now(),
           empId: req.empId,
@@ -2090,7 +2196,7 @@
           breakMinutes: 0,
           breakStartTemp: '',
           note: noteText,
-          status: isNonWorking || clockOut ? 'FINISHED' : 'UNSTARTED'
+          status
         });
       }
 
@@ -2483,11 +2589,14 @@
     function saveSystemRules() {
       const closingDay = document.getElementById('setting-closing-day').value;
       const breakMode = document.getElementById('setting-break-mode').value;
-      appState.settings = { closingDay, breakMode };
+      const holidayWeekdays = Array.from(document.querySelectorAll('input[name="holiday-day"]:checked'))
+        .map(cb => Number(cb.value));
+
+      appState.settings = { closingDay, breakMode, holidayWeekdays };
       saveState();
       renderCsvPreviewTable();
       renderRecordsTable();
-      showToast('締め日・休憩控除ルールを保存しました');
+      showToast(`ルール設定（${getHolidayWeekdaysDescription()}）を保存しました`);
     }
 
     function updateAdminPin() {
@@ -2510,12 +2619,17 @@
       const todayStr = getTodayStr();
 
       period.dates.forEach((dObj, dayIdx) => {
-        if (dObj.dayOfWeek === 0 || dObj.dayOfWeek === 6) return;
+        // 設定された定休日のみスキップ（定休日なしなら土日も営業日として生成）
+        if (isHolidayWeekday(dObj.dayOfWeek)) return;
         const dateStr = dObj.dateStr;
         if (dateStr > todayStr) return;
 
         const d = dayIdx + 1;
         appState.employees.forEach((emp, idx) => {
+          // シフト制店舗を想定し、週に1〜2日はシフト休み（未打刻）にする
+          if ((d + idx * 2) % 7 === 0 || (d + idx * 3) % 11 === 0) {
+            return;
+          }
           if ((d + idx) % 23 === 0) {
             appState.records.push({
               id: `sample_${dateStr}_${emp.id}`,
@@ -2564,10 +2678,12 @@
           }
 
           const startMinOffset = (idx * 3 + d) % 10;
-          const clockIn = `08:${String(50 + startMinOffset).padStart(2, '0')}`;
+          const clockIn = `16:${String(50 + startMinOffset).padStart(2, '0')}`;
           const overtimeAdd = ((d + idx) % 3 === 0) ? 90 : ((d + idx) % 4 === 0 ? 45 : 0);
-          const baseEndMins = (emp.scheduledHours === 7.0 ? 17 * 60 : 18 * 60) + overtimeAdd;
-          const clockOut = `${String(Math.floor(baseEndMins / 60)).padStart(2, '0')}:${String(baseEndMins % 60).padStart(2, '0')}`;
+          const baseEndMins = (emp.scheduledHours <= 6.0 ? 22 * 60 : 24 * 60 + 30) + overtimeAdd;
+          const endHour = Math.floor(baseEndMins / 60) % 24;
+          const endMin = baseEndMins % 60;
+          const clockOut = `${String(endHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`;
 
           appState.records.push({
             id: `sample_${dateStr}_${emp.id}`,
@@ -2576,9 +2692,9 @@
             category: '通常勤務',
             clockIn,
             clockOut,
-            breakMinutes: 60,
+            breakMinutes: emp.scheduledHours > 6.0 ? 60 : 0,
             breakStartTemp: '',
-            note: overtimeAdd >= 90 ? '仕込み・片付け延長のため残業' : '',
+            note: overtimeAdd >= 90 ? '営業延長・片付けのため残業' : '',
             status: 'FINISHED'
           });
         });
@@ -2587,7 +2703,7 @@
       saveState();
       renderCsvPreviewTable();
       renderRecordsTable();
-      showToast(`${targetMonth} 度（${period.startStr}〜${period.endStr}）のテストデータを生成しました`);
+      showToast(`${targetMonth} 度（${getHolidayWeekdaysDescription()}）のテストデータを生成しました`);
     }
 
     function clearAllRecordsConfirm() {
