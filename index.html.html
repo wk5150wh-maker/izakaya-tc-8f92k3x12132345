@@ -1,0 +1,2737 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>シンプル勤怠打刻システム（日次CSV・申請承認・締め日対応）</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Sans JP & Roboto Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Roboto+Mono:wght@600;700&display=swap" rel="stylesheet">
+  <!-- encoding-japanese (Shift-JIS変換用ライブラリ) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.2.0/encoding.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans JP"', 'sans-serif'],
+            mono: ['"Roboto Mono"', 'monospace'],
+          },
+        }
+      }
+    }
+  </script>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    input, select, textarea {
+      user-select: text;
+    }
+    body {
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .btn-press:active {
+      transform: scale(0.97);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 9999px;
+    }
+    @keyframes shakeX {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-8px); }
+      40%, 80% { transform: translateX(8px); }
+    }
+    .animate-shake {
+      animation: shakeX 0.35s ease-in-out;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ヘッダーナビゲーション -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-blue-600 p-2 rounded-xl">
+          <i data-lucide="clock" class="w-6 h-6 text-white"></i>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight leading-tight">タイムレコーダー</h1>
+          <p class="text-xs text-slate-400">タブレット打刻・勤怠申請・日次CSV出力対応（朝5:00日付切替）</p>
+        </div>
+      </div>
+
+      <!-- モード切替タブ -->
+      <nav class="flex bg-slate-800 p-1 rounded-xl border border-slate-700">
+        <button id="tab-clock" onclick="switchTab('clock')" class="px-4 py-2.5 rounded-lg text-sm sm:text-base font-bold flex items-center gap-2 transition-all bg-blue-600 text-white shadow">
+          <i data-lucide="touchpad" class="w-5 h-5"></i>
+          <span>打刻画面</span>
+        </button>
+        <button id="tab-admin" onclick="requestAdminAccess()" class="px-4 py-2.5 rounded-lg text-sm sm:text-base font-bold flex items-center gap-2 transition-all text-slate-300 hover:text-white relative">
+          <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+          <span>管理・CSV出力</span>
+          <span id="header-pending-badge" class="hidden bg-rose-500 text-white text-[11px] font-black px-1.5 py-0.5 rounded-full">0</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ領域 -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5">
+
+    <!-- ========================================== -->
+    <!-- 1. 打刻画面 (タブレットUI)                 -->
+    <!-- ========================================== -->
+    <section id="view-clock" class="space-y-5">
+      <!-- デジタル時計 & 本日の状況バー -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 flex flex-col md:flex-row items-center justify-between gap-4">
+        <div class="text-center md:text-left">
+          <div id="clock-date" class="text-lg sm:text-xl font-bold text-slate-600">2026年12月15日（火）</div>
+          <div id="clock-time" class="text-5xl sm:text-6xl font-bold font-mono tracking-wider text-slate-900 mt-1">00:00:00</div>
+        </div>
+
+        <!-- 現在のステータスサマリー -->
+        <div class="flex flex-wrap justify-center gap-3 sm:gap-4">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-center min-w-[90px]">
+            <div class="text-xs font-bold text-slate-500">未出勤</div>
+            <div id="count-unstarted" class="text-2xl font-black text-slate-700">0<span class="text-xs font-normal ml-0.5">名</span></div>
+          </div>
+          <div class="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-center min-w-[90px]">
+            <div class="text-xs font-bold text-blue-600">出勤中</div>
+            <div id="count-working" class="text-2xl font-black text-blue-700">0<span class="text-xs font-normal ml-0.5">名</span></div>
+          </div>
+          <div class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-center min-w-[90px]">
+            <div class="text-xs font-bold text-amber-600">休憩中</div>
+            <div id="count-break" class="text-2xl font-black text-amber-700">0<span class="text-xs font-normal ml-0.5">名</span></div>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 text-center min-w-[90px]">
+            <div class="text-xs font-bold text-emerald-600">退勤済</div>
+            <div id="count-finished" class="text-2xl font-black text-emerald-700">0<span class="text-xs font-normal ml-0.5">名</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 案内メッセージ -->
+      <div class="flex items-center justify-between px-1">
+        <p class="text-sm sm:text-base font-bold text-slate-700 flex items-center gap-2">
+          <i data-lucide="hand" class="w-5 h-5 text-blue-600"></i>
+          <span>自分の名前をタップして4桁の暗証番号（PIN）を入力してください（<span id="emp-total-label">全9名</span>）</span>
+        </p>
+        <span class="text-xs text-slate-500 hidden sm:inline">※初期PINは「1234」です（PIN認証後に勤怠申請・履歴確認も可能）</span>
+      </div>
+
+      <!-- 従業員グリッド -->
+      <div id="employee-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <!-- JSで動的にカードを生成 -->
+      </div>
+
+      <!-- 本日の打刻履歴ログ -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+            <i data-lucide="history" class="w-5 h-5 text-slate-500"></i>
+            <span>本日の打刻履歴（最新順）</span>
+          </h2>
+          <span id="today-log-count" class="text-xs font-medium bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full">0件</span>
+        </div>
+        <div id="today-logs" class="divide-y divide-slate-100 max-h-48 overflow-y-auto text-sm">
+          <!-- JSでログ表示 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- 2. 管理・CSV出力画面                       -->
+    <!-- ========================================== -->
+    <section id="view-admin" class="hidden space-y-5">
+      <!-- バックアップ忘れ防止リマインダーバナー -->
+      <div id="backup-reminder-banner" class="hidden bg-amber-50 border-2 border-amber-300 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+        <div class="flex items-center gap-2.5 text-amber-900">
+          <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-600 shrink-0"></i>
+          <div class="text-xs sm:text-sm font-bold">
+            <span id="backup-reminder-text">前回のバックアップ保存から14日以上経過しています。</span>
+            <span class="font-normal text-amber-800 block sm:inline">端末故障やキャッシュ消去に備え、定期的にJSONバックアップを保存してください。</span>
+          </div>
+        </div>
+        <button onclick="downloadBackupJSON()" class="btn-press bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm shrink-0">
+          今すぐバックアップ保存
+        </button>
+      </div>
+
+      <!-- サブナビゲーション -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap gap-2">
+          <button onclick="switchAdminSubTab('csv')" id="subtab-csv" class="px-4 py-2 rounded-xl text-sm font-bold bg-blue-600 text-white flex items-center gap-2">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            <span>日次CSV出力・集計</span>
+          </button>
+          <button onclick="switchAdminSubTab('approvals')" id="subtab-approvals" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 flex items-center gap-2">
+            <i data-lucide="inbox" class="w-4 h-4"></i>
+            <span>申請承認</span>
+            <span id="subtab-pending-badge" class="hidden bg-rose-600 text-white text-[11px] font-black px-1.5 py-0.5 rounded-full">0</span>
+          </button>
+          <button onclick="switchAdminSubTab('records')" id="subtab-records" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 flex items-center gap-2">
+            <i data-lucide="calendar-days" class="w-4 h-4"></i>
+            <span>日次勤怠一覧・修正</span>
+          </button>
+          <button onclick="switchAdminSubTab('employees')" id="subtab-employees" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 flex items-center gap-2">
+            <i data-lucide="users" class="w-4 h-4"></i>
+            <span>従業員マスタ（追加・削除）</span>
+          </button>
+          <button onclick="switchAdminSubTab('system')" id="subtab-system" class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 flex items-center gap-2">
+            <i data-lucide="settings" class="w-4 h-4"></i>
+            <span>システム設定・テストデータ</span>
+          </button>
+        </div>
+
+        <!-- 対象年月セレクタ -->
+        <div class="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
+          <label for="target-month" class="text-xs font-bold text-slate-600">対象月度:</label>
+          <input type="month" id="target-month" onchange="onMonthChange()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+      </div>
+
+      <!-- サブビュー A: 日次CSV出力・集計 -->
+      <div id="admin-sub-csv" class="space-y-5">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4 mb-5">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <span class="bg-emerald-100 text-emerald-700 p-1.5 rounded-lg">
+                  <i data-lucide="file-output" class="w-5 h-5"></i>
+                </span>
+                <span>タイムカード日次CSV出力（timecard形式）</span>
+              </h2>
+              <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                集計期間：<span id="csv-period-range-label" class="font-bold text-slate-800">2026-12-01 〜 2026-12-31</span>（締め日設定に自動連動）
+              </p>
+            </div>
+            <button onclick="exportDailyTimecardCSV()" class="btn-press bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-3.5 rounded-xl shadow-md flex items-center justify-center gap-2 text-base">
+              <i data-lucide="download" class="w-5 h-5"></i>
+              <span>日次CSVをダウンロード</span>
+            </button>
+          </div>
+
+          <!-- 出力オプション設定パネル -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200 mb-5">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">1. 文字コード</label>
+              <select id="csv-encoding" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium">
+                <option value="UTF8">UTF-8（BOM付き / Excel・システム標準）</option>
+                <option value="SJIS">Shift-JIS（レガシーソフト向け）</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">2. 出力対象従業員</label>
+              <select id="csv-target-emp" onchange="renderCsvPreviewTable()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium">
+                <option value="ALL">全従業員まとめて1ファイル出力</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">3. 1行目ヘッダー行</label>
+              <select id="csv-include-header" onchange="renderCsvPreviewTable()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium">
+                <option value="yes">あり（社員番号,氏名,日付,曜日,出勤...）</option>
+                <option value="no">なし（データ行のみ出力）</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 従業員別サマリーバッジバー -->
+          <div id="csv-employee-summary-cards" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-5">
+            <!-- JSで各社員の出勤日数・総労働・残業を表示 -->
+          </div>
+
+          <!-- 日次CSVプレビューテーブル -->
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold text-slate-600">出力CSVプレビュー（先頭50行まで表示）</h3>
+            <span id="csv-total-rows-label" class="text-xs font-mono text-slate-500">全 0 行</span>
+          </div>
+          <div class="overflow-x-auto border border-slate-200 rounded-xl max-h-[420px]">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead class="bg-slate-800 text-white sticky top-0 z-10">
+                <tr>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 whitespace-nowrap">社員番号</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 whitespace-nowrap">氏名</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 whitespace-nowrap">日付</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 text-center whitespace-nowrap">曜日</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 whitespace-nowrap">出勤</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 whitespace-nowrap">退勤</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 text-right whitespace-nowrap">休憩時間(分)</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 text-right whitespace-nowrap">総労働時間(分)</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 text-right whitespace-nowrap">残業時間(分)</th>
+                  <th class="px-2.5 py-2.5 border-r border-slate-700 text-right whitespace-nowrap">深夜時間(分)</th>
+                  <th class="px-2.5 py-2.5 whitespace-nowrap">ステータス</th>
+                </tr>
+              </thead>
+              <tbody id="csv-preview-tbody" class="divide-y divide-slate-200 bg-white font-mono">
+                <!-- JSで生成 -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- サブビュー A2: 勤怠申請承認 -->
+      <div id="admin-sub-approvals" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">従業員からの勤怠申請一覧・承認</h2>
+              <p class="text-xs text-slate-500">タブレットから申請された有給休暇・半休・欠勤・遅刻・早退を確認し、「承認」すると日次勤怠とCSV出力に自動反映されます。</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="filter-approval-status" onchange="renderApprovalsTable()" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+                <option value="PENDING">未承認のみ表示</option>
+                <option value="ALL">すべての履歴を表示</option>
+                <option value="APPROVED">承認済み</option>
+                <option value="REJECTED">却下済み</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-sm text-left border-collapse">
+              <thead class="bg-slate-100 text-slate-700 text-xs font-bold border-b border-slate-200">
+                <tr>
+                  <th class="px-3 py-3 whitespace-nowrap">状態</th>
+                  <th class="px-3 py-3 whitespace-nowrap">申請日時</th>
+                  <th class="px-3 py-3 whitespace-nowrap">従業員</th>
+                  <th class="px-3 py-3 whitespace-nowrap">対象日</th>
+                  <th class="px-3 py-3 whitespace-nowrap">申請区分</th>
+                  <th class="px-3 py-3 whitespace-nowrap">時刻指定</th>
+                  <th class="px-3 py-3 min-w-[180px]">申請理由・メモ</th>
+                  <th class="px-3 py-3 text-center whitespace-nowrap">承認操作</th>
+                </tr>
+              </thead>
+              <tbody id="approvals-tbody" class="divide-y divide-slate-100 bg-white">
+                <!-- JSで生成 -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- サブビュー B: 日次勤怠一覧・修正 -->
+      <div id="admin-sub-records" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">日次勤怠データ一覧・打刻修正</h2>
+              <p class="text-xs text-slate-500">打刻忘れの時刻修正や、有給休暇・半休・欠勤・遅刻・早退などの勤務区分、備考メモの登録・編集ができます。</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="filter-category" onchange="renderRecordsTable()" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+                <option value="ALL">全勤務区分</option>
+                <option value="通常勤務">通常勤務</option>
+                <option value="有給">有給</option>
+                <option value="午前半休">午前半休</option>
+                <option value="午後半休">午後半休</option>
+                <option value="欠勤">欠勤</option>
+                <option value="遅刻">遅刻</option>
+                <option value="早退">早退</option>
+                <option value="休日出勤">休日出勤</option>
+                <option value="特別休暇">特別休暇</option>
+              </select>
+              <select id="filter-employee" onchange="renderRecordsTable()" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold">
+                <option value="ALL">全員表示</option>
+              </select>
+              <button onclick="openRecordModal()" class="btn-press bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>勤怠・休暇を追加</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-sm text-left border-collapse">
+              <thead class="bg-slate-100 text-slate-700 text-xs font-bold border-b border-slate-200">
+                <tr>
+                  <th class="px-3 py-3 whitespace-nowrap">日付</th>
+                  <th class="px-3 py-3 whitespace-nowrap">従業員</th>
+                  <th class="px-3 py-3 whitespace-nowrap">勤務区分</th>
+                  <th class="px-3 py-3 whitespace-nowrap">出勤</th>
+                  <th class="px-3 py-3 whitespace-nowrap">退勤</th>
+                  <th class="px-3 py-3 whitespace-nowrap">休憩</th>
+                  <th class="px-3 py-3 text-right whitespace-nowrap">実働時間</th>
+                  <th class="px-3 py-3 text-right whitespace-nowrap">残業</th>
+                  <th class="px-3 py-3 min-w-[160px]">備考メモ</th>
+                  <th class="px-3 py-3 text-center whitespace-nowrap">操作</th>
+                </tr>
+              </thead>
+              <tbody id="records-tbody" class="divide-y divide-slate-100 bg-white">
+                <!-- JSで生成 -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- サブビュー C: 従業員マスタ（追加・削除対応） -->
+      <div id="admin-sub-employees" class="hidden space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">従業員マスタ設定（社員追加・削除・打刻PIN管理）</h2>
+              <p class="text-xs text-slate-500">社員の追加・削除、社員番号・氏名・所定時間・打刻用4桁PINの設定が行えます。</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="addNewEmployeeRow()" class="btn-press bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-1.5 text-xs sm:text-sm">
+                <i data-lucide="user-plus" class="w-4 h-4"></i>
+                <span>＋ 社員を追加する</span>
+              </button>
+              <button onclick="resetAllEmployeesPinConfirm()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2.5 rounded-xl border border-slate-300 flex items-center gap-1.5 text-xs sm:text-sm">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                <span>全員のPINを1234に初期化</span>
+              </button>
+              <button onclick="saveEmployeesMaster()" class="btn-press bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl shadow flex items-center gap-2 text-sm">
+                <i data-lucide="save" class="w-4 h-4"></i>
+                <span>設定を保存する</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-sm text-left border-collapse">
+              <thead class="bg-slate-100 text-slate-700 text-xs font-bold border-b border-slate-200">
+                <tr>
+                  <th class="px-3 py-3 w-12">No</th>
+                  <th class="px-3 py-3 w-32">社員番号</th>
+                  <th class="px-3 py-3 min-w-[140px]">従業員氏名</th>
+                  <th class="px-3 py-3 w-36">部署・役職</th>
+                  <th class="px-3 py-3 w-28">所定時間(h)</th>
+                  <th class="px-3 py-3 w-48">打刻PIN（4桁数字）</th>
+                  <th class="px-3 py-3 w-20 text-center">削除</th>
+                </tr>
+              </thead>
+              <tbody id="employees-master-tbody" class="divide-y divide-slate-100 bg-white">
+                <!-- JSで生成 -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- サブビュー D: システム設定・テストデータ -->
+      <div id="admin-sub-system" class="hidden space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- 勤怠計算・締め日ルール設定 -->
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="sliders-horizontal" class="w-5 h-5 text-blue-600"></i>
+              <span>勤怠計算・締め日・休憩控除ルール</span>
+            </h3>
+            <div class="space-y-3 text-sm">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">給与計算の締め日</label>
+                <select id="setting-closing-day" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold bg-white">
+                  <option value="end">末日締め（1日〜末日）</option>
+                  <option value="20">20日締め（前月21日〜当月20日）</option>
+                  <option value="15">15日締め（前月16日〜当月15日）</option>
+                  <option value="10">10日締め（前月11日〜当月10日）</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">休憩時間の計算モード</label>
+                <select id="setting-break-mode" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold bg-white">
+                  <option value="manual">休憩打刻モード（休憩開始/終了ボタンで計測）</option>
+                  <option value="auto">休憩自動控除モード（6時間超で45分、8時間超で60分自動控除）</option>
+                </select>
+                <p class="text-[11px] text-slate-500 mt-1">※「自動控除モード」にすると、現場は出勤と退勤の2回タップだけで休憩が自動差し引きされます。</p>
+              </div>
+              <div class="pt-1">
+                <button onclick="saveSystemRules()" class="btn-press bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-xl">ルール設定を保存する</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 管理者PIN設定 -->
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="lock" class="w-5 h-5 text-slate-600"></i>
+              <span>管理画面パスコード設定</span>
+            </h3>
+            <p class="text-xs text-slate-500">従業員が誤って管理画面を操作しないよう、4桁の暗証番号を設定できます（初期値: 0000）。</p>
+            <div class="flex items-center gap-2 pt-2">
+              <input type="text" id="admin-pin-input" maxlength="4" pattern="\d{4}" placeholder="4桁数字" class="border border-slate-300 rounded-xl px-3 py-2 w-32 font-mono text-center text-lg font-bold">
+              <button onclick="updateAdminPin()" class="bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold px-4 py-2.5 rounded-xl">PIN更新</button>
+            </div>
+          </div>
+
+          <!-- 動作確認用サンプルデータ生成 -->
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="sparkles" class="w-5 h-5 text-amber-500"></i>
+              <span>動作確認用サンプルデータ</span>
+            </h3>
+            <p class="text-xs text-slate-500">現在選択中の月度（<span id="sample-target-month-label" class="font-bold"></span>）に対して、全従業員分の出退勤テストデータを自動生成します。</p>
+            <div class="flex flex-wrap gap-2 pt-2">
+              <button onclick="generateSampleMonthData()" class="bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5">
+                <i data-lucide="database" class="w-4 h-4"></i>
+                <span>今月度のテストデータを生成</span>
+              </button>
+              <button onclick="clearAllRecordsConfirm()" class="bg-rose-100 hover:bg-rose-200 text-rose-700 text-sm font-bold px-4 py-2.5 rounded-xl">
+                全勤怠データを初期化
+              </button>
+            </div>
+          </div>
+
+          <!-- データバックアップ・復元 -->
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="hard-drive-download" class="w-5 h-5 text-blue-600"></i>
+              <span>タブレット端末データのバックアップ（JSON）</span>
+            </h3>
+            <p class="text-xs text-slate-500">最終バックアップ日時：<span id="last-backup-label" class="font-bold text-slate-700">未実施</span></p>
+            <div class="flex flex-wrap gap-3 pt-1">
+              <button onclick="downloadBackupJSON()" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-bold px-4 py-2.5 rounded-xl border border-slate-300 flex items-center gap-2">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>バックアップ保存 (.json)</span>
+              </button>
+              <label class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-bold px-4 py-2.5 rounded-xl border border-slate-300 flex items-center gap-2 cursor-pointer">
+                <i data-lucide="upload" class="w-4 h-4"></i>
+                <span>バックアップから復元</span>
+                <input type="file" accept=".json" onchange="restoreBackupJSON(event)" class="hidden">
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ========================================== -->
+  <!-- モーダル1: 従業員打刻モーダル（PIN認証→打刻・申請・履歴） -->
+  <!-- ========================================== -->
+  <div id="stamp-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div id="stamp-modal-card" class="bg-white rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden transform transition-all max-h-[94vh] flex flex-col">
+      <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
+        <div>
+          <span id="modal-emp-code" class="text-xs font-mono bg-slate-700 px-2 py-0.5 rounded text-slate-300">EMP001</span>
+          <h3 id="modal-emp-name" class="text-2xl font-black mt-0.5">山田 太郎</h3>
+        </div>
+        <button onclick="closeStampModal()" class="p-2.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300">
+          <i data-lucide="x" class="w-6 h-6"></i>
+        </button>
+      </div>
+
+      <!-- ステップ1: 従業員4桁PIN入力（大型テンキー） -->
+      <div id="modal-step-pin" class="p-6 space-y-4 overflow-y-auto">
+        <div class="text-center">
+          <div class="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full mb-2">
+            <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+            <span>本人確認（4桁の暗証番号を入力）</span>
+          </div>
+          <!-- 4桁ドット表示ボックス -->
+          <div id="emp-pin-display" class="flex justify-center gap-3 my-2">
+            <div class="w-14 h-16 rounded-2xl border-2 border-slate-300 bg-slate-50 flex items-center justify-center text-3xl font-mono font-black text-slate-900" data-pin-slot="0"></div>
+            <div class="w-14 h-16 rounded-2xl border-2 border-slate-300 bg-slate-50 flex items-center justify-center text-3xl font-mono font-black text-slate-900" data-pin-slot="1"></div>
+            <div class="w-14 h-16 rounded-2xl border-2 border-slate-300 bg-slate-50 flex items-center justify-center text-3xl font-mono font-black text-slate-900" data-pin-slot="2"></div>
+            <div class="w-14 h-16 rounded-2xl border-2 border-slate-300 bg-slate-50 flex items-center justify-center text-3xl font-mono font-black text-slate-900" data-pin-slot="3"></div>
+          </div>
+          <p id="emp-pin-error" class="text-xs font-bold text-rose-600 h-4 mt-1 opacity-0 transition-opacity">暗証番号が正しくありません。もう一度入力してください。</p>
+        </div>
+
+        <!-- タブレット最適化 大型テンキー -->
+        <div class="grid grid-cols-3 gap-2.5 max-w-sm mx-auto">
+          <button type="button" onclick="appendEmpPinDigit('1')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">1</button>
+          <button type="button" onclick="appendEmpPinDigit('2')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">2</button>
+          <button type="button" onclick="appendEmpPinDigit('3')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">3</button>
+          <button type="button" onclick="appendEmpPinDigit('4')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">4</button>
+          <button type="button" onclick="appendEmpPinDigit('5')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">5</button>
+          <button type="button" onclick="appendEmpPinDigit('6')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">6</button>
+          <button type="button" onclick="appendEmpPinDigit('7')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">7</button>
+          <button type="button" onclick="appendEmpPinDigit('8')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">8</button>
+          <button type="button" onclick="appendEmpPinDigit('9')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">9</button>
+          <button type="button" onclick="clearEmpPinInput()" class="btn-press h-16 rounded-2xl bg-rose-50 hover:bg-rose-100 text-sm font-bold text-rose-700 border border-rose-200">クリア</button>
+          <button type="button" onclick="appendEmpPinDigit('0')" class="btn-press h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-blue-100 text-2xl font-mono font-bold text-slate-900 shadow-sm border border-slate-200">0</button>
+          <button type="button" onclick="backspaceEmpPinDigit()" class="btn-press h-16 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold flex items-center justify-center border border-amber-200" aria-label="1文字削除">
+            <i data-lucide="delete" class="w-6 h-6"></i>
+          </button>
+        </div>
+
+        <div class="pt-1">
+          <button type="button" onclick="closeStampModal()" class="w-full py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">
+            キャンセル（一覧へ戻る）
+          </button>
+        </div>
+      </div>
+
+      <!-- ステップ2: 認証成功後の打刻アクション・申請・本人履歴 -->
+      <div id="modal-step-actions" class="hidden p-6 space-y-4 overflow-y-auto">
+        <!-- 前日以前の退勤押し忘れ警告バナー -->
+        <div id="modal-unclosed-alert" class="hidden bg-rose-50 border border-rose-300 rounded-2xl p-3 text-xs text-rose-800 flex items-start gap-2">
+          <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+          <div>
+            <span class="font-bold">退勤の押し忘れがあります：</span>
+            <span id="modal-unclosed-dates" class="font-mono font-bold"></span>
+            <span class="block text-[11px] text-rose-700 mt-0.5">※本日の出勤打刻はそのまま行えます。過去日の退勤時刻は管理者へ修正依頼してください。</span>
+          </div>
+        </div>
+
+        <!-- 現在の時刻とステータス表示 -->
+        <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200 flex items-center justify-between">
+          <div>
+            <div class="text-xs font-bold text-slate-500">現在のステータス</div>
+            <div id="modal-emp-status-badge" class="mt-1 inline-block px-3 py-1 rounded-full text-sm font-bold bg-slate-200 text-slate-700">未出勤</div>
+          </div>
+          <div class="text-right">
+            <div class="text-xs font-bold text-slate-500">打刻時刻</div>
+            <div id="modal-live-time" class="text-3xl font-mono font-bold text-slate-900">09:00:00</div>
+          </div>
+        </div>
+
+        <!-- 本日の打刻済みタイムライン -->
+        <div id="modal-today-summary" class="text-xs text-slate-600 bg-blue-50/60 border border-blue-100 rounded-xl px-4 py-2.5 flex flex-wrap gap-x-4 gap-y-1">
+          <!-- JSで表示 -->
+        </div>
+
+        <!-- 4つの大きな打刻ボタン -->
+        <div class="grid grid-cols-2 gap-3">
+          <button id="btn-clock-in" onclick="executePunch('CLOCK_IN')" class="btn-press flex flex-col items-center justify-center p-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-35 disabled:pointer-events-none text-white shadow-lg shadow-blue-600/20 transition-all">
+            <i data-lucide="log-in" class="w-8 h-8 mb-1"></i>
+            <span class="text-xl font-black tracking-wide">出 勤</span>
+            <span class="text-[11px] opacity-80 mt-0.5">業務開始</span>
+          </button>
+
+          <button id="btn-clock-out" onclick="executePunch('CLOCK_OUT')" class="btn-press flex flex-col items-center justify-center p-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-35 disabled:pointer-events-none text-white shadow-lg shadow-emerald-600/20 transition-all">
+            <i data-lucide="log-out" class="w-8 h-8 mb-1"></i>
+            <span class="text-xl font-black tracking-wide">退 勤</span>
+            <span class="text-[11px] opacity-80 mt-0.5">業務終了</span>
+          </button>
+
+          <button id="btn-break-start" onclick="executePunch('BREAK_START')" class="btn-press flex flex-col items-center justify-center p-3.5 rounded-2xl bg-amber-500 hover:bg-amber-600 disabled:opacity-35 disabled:pointer-events-none text-white shadow-md transition-all">
+            <i data-lucide="coffee" class="w-6 h-6 mb-1"></i>
+            <span class="text-base font-bold">休憩開始</span>
+          </button>
+
+          <button id="btn-break-end" onclick="executePunch('BREAK_END')" class="btn-press flex flex-col items-center justify-center p-3.5 rounded-2xl bg-indigo-500 hover:bg-indigo-600 disabled:opacity-35 disabled:pointer-events-none text-white shadow-md transition-all">
+            <i data-lucide="play-circle" class="w-6 h-6 mb-1"></i>
+            <span class="text-base font-bold">休憩終了</span>
+          </button>
+        </div>
+
+        <!-- 本人用サブアクション（勤怠申請 / 今月のタイムカード確認） -->
+        <div class="grid grid-cols-2 gap-2.5 pt-1 border-t border-slate-100">
+          <button type="button" onclick="openEmpRequestStep()" class="btn-press py-3 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <i data-lucide="file-plus-2" class="w-4 h-4"></i>
+            <span>有給・遅刻・欠勤を申請</span>
+          </button>
+          <button type="button" onclick="openEmpHistoryStep()" class="btn-press py-3 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <i data-lucide="calendar-check" class="w-4 h-4"></i>
+            <span>今月の自分の勤怠を見る</span>
+          </button>
+        </div>
+
+        <button onclick="closeStampModal()" class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs">
+          閉じる
+        </button>
+      </div>
+
+      <!-- ステップ3: 従業員本人からの勤怠申請フォーム -->
+      <div id="modal-step-request" class="hidden p-6 space-y-4 overflow-y-auto">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+          <h4 class="text-base font-bold text-slate-900 flex items-center gap-1.5">
+            <i data-lucide="file-plus-2" class="w-5 h-5 text-indigo-600"></i>
+            <span>休暇・遅刻・早退の申請</span>
+          </h4>
+          <button type="button" onclick="backToEmpActionsStep()" class="text-xs font-bold text-blue-600 hover:underline">← 打刻へ戻る</button>
+        </div>
+
+        <div class="space-y-3 text-sm">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">対象日</label>
+              <input type="date" id="emp-req-date" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono bg-white">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">申請区分</label>
+              <select id="emp-req-type" onchange="onEmpReqTypeChange()" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold bg-white">
+                <option value="有給">有給休暇（終日）</option>
+                <option value="午前半休">午前半休</option>
+                <option value="午後半休">午後半休</option>
+                <option value="欠勤">欠勤</option>
+                <option value="遅刻">遅刻連絡</option>
+                <option value="早退">早退連絡</option>
+                <option value="特別休暇">特別休暇</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="emp-req-time-wrap" class="hidden">
+            <label id="emp-req-time-label" class="block text-xs font-bold text-slate-600 mb-1">予定時刻</label>
+            <input type="time" id="emp-req-time" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono bg-white">
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">理由・連絡事項</label>
+            <input type="text" id="emp-req-reason" maxlength="80" placeholder="例：私用のため、通院のため、電車遅延 など" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-2">
+          <button type="button" onclick="backToEmpActionsStep()" class="py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">戻る</button>
+          <button type="button" onclick="submitEmpLeaveRequest()" class="btn-press py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow">申請を送信する</button>
+        </div>
+      </div>
+
+      <!-- ステップ4: 従業員本人の今月タイムカード確認 -->
+      <div id="modal-step-history" class="hidden p-5 space-y-3 overflow-y-auto">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+          <h4 class="text-base font-bold text-slate-900">今月度の勤怠実績（本人確認）</h4>
+          <button type="button" onclick="backToEmpActionsStep()" class="text-xs font-bold text-blue-600 hover:underline">← 打刻へ戻る</button>
+        </div>
+
+        <div id="emp-self-summary-bar" class="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 text-center">
+          <!-- JSで表示 -->
+        </div>
+
+        <div class="overflow-y-auto max-h-64 border border-slate-200 rounded-xl">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-slate-100 text-slate-700 font-bold sticky top-0">
+              <tr>
+                <th class="px-2.5 py-2">日付</th>
+                <th class="px-2.5 py-2">区分</th>
+                <th class="px-2.5 py-2">出勤</th>
+                <th class="px-2.5 py-2">退勤</th>
+                <th class="px-2.5 py-2 text-right">実働</th>
+                <th class="px-2.5 py-2 text-right">残業</th>
+              </tr>
+            </thead>
+            <tbody id="emp-self-history-tbody" class="divide-y divide-slate-100 font-mono">
+              <!-- JSで表示 -->
+            </tbody>
+          </table>
+        </div>
+
+        <button type="button" onclick="backToEmpActionsStep()" class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+          打刻画面へ戻る
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- モーダル2: 管理者PIN認証モーダル            -->
+  <!-- ========================================== -->
+  <div id="pin-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 space-y-4">
+      <div class="text-center">
+        <div class="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-2 text-slate-700">
+          <i data-lucide="lock" class="w-6 h-6"></i>
+        </div>
+        <h3 class="text-lg font-bold text-slate-900">管理画面パスコード</h3>
+        <p class="text-xs text-slate-500 mt-1">初期パスコードは <span class="font-mono font-bold text-slate-800">0000</span> です</p>
+      </div>
+
+      <input type="password" id="pin-verify-input" inputmode="numeric" maxlength="4" placeholder="••••" class="w-full text-center text-3xl tracking-[0.5em] font-mono border-2 border-slate-300 focus:border-blue-600 rounded-2xl py-3 focus:outline-none">
+      <p id="pin-error-msg" class="text-xs text-rose-600 text-center font-bold hidden">パスコードが正しくありません</p>
+
+      <div class="grid grid-cols-2 gap-2.5 pt-2">
+        <button onclick="closePinModal()" class="py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">戻る</button>
+        <button onclick="verifyAdminPin()" class="py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm">認証する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- モーダル3: 勤怠レコード編集・追加モーダル   -->
+  <!-- ========================================== -->
+  <div id="record-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 id="record-modal-title" class="text-lg font-bold text-slate-900">勤怠データの編集</h3>
+        <button onclick="closeRecordModal()" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <input type="hidden" id="edit-record-id">
+
+      <div class="space-y-3.5 text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">従業員</label>
+            <select id="edit-record-emp" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold bg-white"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">日付</label>
+            <input type="date" id="edit-record-date" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono">
+          </div>
+        </div>
+
+        <!-- 勤務区分セレクタ -->
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">勤務区分（CSVステータスに連動）</label>
+          <select id="edit-record-category" onchange="onRecordCategoryChange()" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 font-bold bg-white focus:border-blue-600 focus:outline-none">
+            <option value="通常勤務">通常勤務</option>
+            <option value="有給">有給（終日・有給1.0日）</option>
+            <option value="午前半休">午前半休（午後出勤・有給0.5日）</option>
+            <option value="午後半休">午後半休（午前出勤・有給0.5日）</option>
+            <option value="欠勤">欠勤（終日）</option>
+            <option value="遅刻">遅刻（出勤記録あり）</option>
+            <option value="早退">早退（出勤記録あり）</option>
+            <option value="休日出勤">休日出勤</option>
+            <option value="特別休暇">特別休暇（慶弔など）</option>
+          </select>
+          <p id="category-helper-text" class="text-[11px] text-slate-500 mt-1">※「有給」「欠勤」「特別休暇」を選択すると出退勤時刻は空欄（実働0時間）になります。</p>
+        </div>
+
+        <!-- 出退勤・休憩時刻ブロック -->
+        <div id="edit-time-fields-wrapper" class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">出勤時刻</label>
+              <input type="time" id="edit-record-in" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono bg-white">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">退勤時刻</label>
+              <input type="time" id="edit-record-out" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono bg-white">
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">休憩時間（分）</label>
+            <input type="number" id="edit-record-break" min="0" max="480" step="1" value="60" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono bg-white">
+          </div>
+        </div>
+
+        <!-- 備考メモ入力 & クイックタグ -->
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">備考メモ</label>
+          <input type="text" id="edit-record-note" maxlength="100" placeholder="例：打刻忘れのため管理者修正、私用により有給休暇 など" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:border-blue-600 focus:outline-none">
+          <div class="flex flex-wrap gap-1.5 mt-2">
+            <button type="button" onclick="appendRecordNoteTag('打刻忘れ修正')" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200">+ 打刻忘れ修正</button>
+            <button type="button" onclick="appendRecordNoteTag('私用により有給')" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200">+ 私用により有給</button>
+            <button type="button" onclick="appendRecordNoteTag('体調不良')" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200">+ 体調不良</button>
+            <button type="button" onclick="appendRecordNoteTag('電車遅延')" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200">+ 電車遅延</button>
+            <button type="button" onclick="appendRecordNoteTag('通院のため半休')" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200">+ 通院のため半休</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+        <button onclick="closeRecordModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">キャンセル</button>
+        <button onclick="saveRecordModal()" class="btn-press px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm">保存する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 確認ダイアログ（alert/confirm代替） -->
+  <div id="confirm-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 space-y-4">
+      <h3 id="confirm-title" class="text-base font-bold text-slate-900">確認</h3>
+      <p id="confirm-message" class="text-sm text-slate-600"></p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeConfirmModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">キャンセル</button>
+        <button id="confirm-ok-btn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm">実行する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 transform translate-y-4">
+    <div class="bg-slate-900 text-white px-6 py-3.5 rounded-2xl shadow-2xl flex items-center gap-3 border border-slate-700">
+      <i id="toast-icon" data-lucide="check-circle" class="w-6 h-6 text-emerald-400"></i>
+      <span id="toast-message" class="font-bold text-sm sm:text-base">打刻しました</span>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. 初期データ & 定数・状態管理
+    // =========================================================================
+    const STORAGE_KEY = 'kyuyodaijin_timeclock_v4';
+    const DEFAULT_EMP_PIN = '1234';
+    const WEEKDAYS_JP = ['日', '月', '火', '水', '木', '金', '土'];
+
+    const NON_WORKING_CATEGORIES = ['有給', '欠勤', '特別休暇'];
+
+    function normalizeCategoryName(cat) {
+      if (!cat || cat === '通常出勤') return '通常勤務';
+      if (cat === '有給休暇') return '有給';
+      return cat;
+    }
+
+    function getCategoryBadgeClass(cat) {
+      const normalized = normalizeCategoryName(cat);
+      switch (normalized) {
+        case '有給':
+          return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+        case '午前半休':
+        case '午後半休':
+          return 'bg-teal-50 text-teal-700 border-teal-200';
+        case '欠勤':
+          return 'bg-rose-50 text-rose-700 border-rose-200';
+        case '遅刻':
+        case '早退':
+          return 'bg-orange-50 text-orange-700 border-orange-200';
+        case '休日出勤':
+          return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+        case '特別休暇':
+          return 'bg-amber-50 text-amber-700 border-amber-200';
+        default:
+          return 'bg-blue-50 text-blue-700 border-blue-200';
+      }
+    }
+
+    const DEFAULT_EMPLOYEES = [
+      { id: 1, code: 'EMP001', name: '山田 太郎', dept: '店長・ホール', scheduledHours: 8.0, pin: '1234' },
+      { id: 2, code: 'EMP002', name: '佐藤 花子', dept: 'キッチン', scheduledHours: 8.0, pin: '1234' },
+      { id: 3, code: 'EMP003', name: '鈴木 一郎', dept: 'キッチン', scheduledHours: 8.0, pin: '1234' },
+      { id: 4, code: 'EMP004', name: '高橋 美咲', dept: 'ホール', scheduledHours: 8.0, pin: '1234' },
+      { id: 5, code: 'EMP005', name: '田中 健太', dept: 'ホール', scheduledHours: 8.0, pin: '1234' },
+      { id: 6, code: 'EMP006', name: '伊藤 直樹', dept: 'キッチン補助', scheduledHours: 6.0, pin: '1234' },
+      { id: 7, code: 'EMP007', name: '渡辺 裕子', dept: 'ホール', scheduledHours: 6.0, pin: '1234' },
+      { id: 8, code: 'EMP008', name: '山本 翔太', dept: '仕込み', scheduledHours: 5.0, pin: '1234' },
+      { id: 9, code: 'EMP009', name: '中村 彩乃', dept: 'ホール', scheduledHours: 5.0, pin: '1234' }
+    ];
+
+    let appState = {
+      adminPin: '0000',
+      employees: JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES)),
+      records: [],
+      punchLogs: [],
+      leaveRequests: [],
+      settings: {
+        closingDay: 'end',
+        breakMode: 'manual'
+      },
+      lastBackupAt: null
+    };
+
+    let selectedEmpIdForModal = null;
+    let currentEmpPinBuffer = '';
+    let isEmpPinAuthenticated = false;
+    let isAdminAuthenticated = false;
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY)
+          || localStorage.getItem('kyuyodaijin_timeclock_v3')
+          || localStorage.getItem('kyuyodaijin_timeclock_v2');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.employees)) {
+            appState.employees = parsed.employees.map(emp => ({
+              ...emp,
+              pin: /^\d{4}$/.test(String(emp.pin || '')) ? String(emp.pin) : DEFAULT_EMP_PIN
+            }));
+          }
+          if (parsed && Array.isArray(parsed.records)) {
+            appState.records = parsed.records.map(r => ({
+              ...r,
+              category: normalizeCategoryName(r.category),
+              note: r.note || ''
+            }));
+          }
+          if (parsed && Array.isArray(parsed.punchLogs)) {
+            appState.punchLogs = parsed.punchLogs;
+          }
+          if (parsed && Array.isArray(parsed.leaveRequests)) {
+            appState.leaveRequests = parsed.leaveRequests;
+          }
+          if (parsed && parsed.adminPin) {
+            appState.adminPin = parsed.adminPin;
+          }
+          if (parsed && parsed.settings) {
+            appState.settings = {
+              closingDay: parsed.settings.closingDay || 'end',
+              breakMode: parsed.settings.breakMode || 'manual'
+            };
+          }
+          if (parsed && parsed.lastBackupAt) {
+            appState.lastBackupAt = parsed.lastBackupAt;
+          }
+        }
+      } catch (e) {
+        console.error('Failed to load state:', e);
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (e) {
+        console.error('Failed to save state:', e);
+      }
+    }
+
+    // =========================================================================
+    // 2. 日時ユーティリティ・締め日期間計算・労働時間計算ロジック（朝5時営業日切替対応）
+    // =========================================================================
+    const BUSINESS_DAY_CUTOFF_HOUR = 5; // 朝5:00を営業日の切り替え時刻とする（0:00〜4:59は前日営業日扱い）
+
+    function getBusinessDateObj(now = new Date()) {
+      return new Date(now.getTime() - BUSINESS_DAY_CUTOFF_HOUR * 60 * 60 * 1000);
+    }
+
+    function getTodayStr() {
+      const d = getBusinessDateObj(new Date());
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function getCurrentMonthStr() {
+      const d = getBusinessDateObj(new Date());
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+
+    function getNowTimeStr() {
+      const d = new Date();
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
+    function formatDateObjToStr(d) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function getClosingPeriodDates(targetMonthStr) {
+      const [year, month] = targetMonthStr.split('-').map(Number);
+      const closingDay = appState.settings?.closingDay || 'end';
+      let startDate, endDate;
+
+      if (closingDay === 'end') {
+        startDate = new Date(year, month - 1, 1);
+        endDate = new Date(year, month, 0);
+      } else {
+        const closeNum = Number(closingDay);
+        startDate = new Date(year, month - 2, closeNum + 1);
+        endDate = new Date(year, month - 1, closeNum);
+      }
+
+      const dates = [];
+      const cursor = new Date(startDate);
+      while (cursor <= endDate) {
+        dates.push({
+          dateStr: formatDateObjToStr(cursor),
+          dayOfWeek: cursor.getDay(),
+          weekdayJp: WEEKDAYS_JP[cursor.getDay()]
+        });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+
+      return {
+        startStr: formatDateObjToStr(startDate),
+        endStr: formatDateObjToStr(endDate),
+        dates
+      };
+    }
+
+    function timeToMinutes(hhmm) {
+      if (!hhmm || !hhmm.includes(':')) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      return h * 60 + m;
+    }
+
+    function minutesToHHMM(mins) {
+      if (mins == null || mins <= 0) return '0:00';
+      const h = Math.floor(mins / 60);
+      const m = Math.round(mins % 60);
+      return `${h}:${String(m).padStart(2, '0')}`;
+    }
+
+    function calculateDailyMetrics(record, scheduledHours = 8.0) {
+      if (!record || !record.clockIn || !record.clockOut) {
+        return { breakMins: 0, workMins: 0, regularMins: 0, overtimeMins: 0, lateNightMins: 0 };
+      }
+
+      let start = timeToMinutes(record.clockIn);
+      let end = timeToMinutes(record.clockOut);
+      if (start === null || end === null) {
+        return { breakMins: 0, workMins: 0, regularMins: 0, overtimeMins: 0, lateNightMins: 0 };
+      }
+      if (end < start) {
+        end += 24 * 60;
+      }
+
+      const rawDuration = Math.max(0, end - start);
+      let breakMins = Number(record.breakMinutes) || 0;
+
+      if (appState.settings?.breakMode === 'auto' && breakMins === 0) {
+        if (rawDuration > 8 * 60) {
+          breakMins = 60;
+        } else if (rawDuration > 6 * 60) {
+          breakMins = 45;
+        }
+      }
+
+      const workMins = Math.max(0, rawDuration - breakMins);
+      const scheduledMins = Math.round((Number(scheduledHours) || 8.0) * 60);
+      const regularMins = Math.min(workMins, scheduledMins);
+      const overtimeMins = Math.max(0, workMins - scheduledMins);
+
+      const calcOverlap = (s1, e1, s2, e2) => Math.max(0, Math.min(e1, e2) - Math.max(s1, s2));
+      let lateNightMins = 0;
+      lateNightMins += calcOverlap(start, end, 0, 5 * 60);
+      lateNightMins += calcOverlap(start, end, 22 * 60, 29 * 60);
+      lateNightMins = Math.min(workMins, lateNightMins);
+
+      return { breakMins, workMins, regularMins, overtimeMins, lateNightMins };
+    }
+
+    function getUnclosedPastRecords(empId = null) {
+      const today = getTodayStr();
+      return appState.records.filter(r => {
+        if (empId !== null && r.empId !== empId) return false;
+        const cat = normalizeCategoryName(r.category);
+        if (NON_WORKING_CATEGORIES.includes(cat)) return false;
+        return r.date < today && r.clockIn && !r.clockOut;
+      });
+    }
+
+    // =========================================================================
+    // 3. 時計更新 & 画面切替 & 承認バッジ・バックアップリマインダー
+    // =========================================================================
+    function updateLiveClocks() {
+      const now = new Date();
+      const bizDate = getBusinessDateObj(now);
+      const isMidnightShift = now.getHours() < BUSINESS_DAY_CUTOFF_HOUR;
+      const bizDateStr = `${bizDate.getFullYear()}年${bizDate.getMonth() + 1}月${bizDate.getDate()}日（${WEEKDAYS_JP[bizDate.getDay()]}）`;
+      const dateStr = isMidnightShift
+        ? `${bizDateStr} 営業日（深夜営業中）`
+        : `${bizDateStr}（朝5:00日付切替）`;
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+      const dateEl = document.getElementById('clock-date');
+      const timeEl = document.getElementById('clock-time');
+      const modalTimeEl = document.getElementById('modal-live-time');
+
+      if (dateEl) dateEl.textContent = dateStr;
+      if (timeEl) timeEl.textContent = timeStr;
+      if (modalTimeEl) modalTimeEl.textContent = timeStr;
+    }
+
+    function updatePendingApprovalBadges() {
+      const pendingCount = (appState.leaveRequests || []).filter(req => req.status === 'PENDING').length;
+      const headerBadge = document.getElementById('header-pending-badge');
+      const subtabBadge = document.getElementById('subtab-pending-badge');
+
+      [headerBadge, subtabBadge].forEach(el => {
+        if (!el) return;
+        if (pendingCount > 0) {
+          el.textContent = pendingCount;
+          el.classList.remove('hidden');
+        } else {
+          el.classList.add('hidden');
+        }
+      });
+    }
+
+    function checkBackupReminder() {
+      const banner = document.getElementById('backup-reminder-banner');
+      const textEl = document.getElementById('backup-reminder-text');
+      if (!banner) return;
+
+      if (!appState.lastBackupAt) {
+        if (appState.records.length > 0) {
+          textEl.textContent = 'まだ一度もバックアップが保存されていません。';
+          banner.classList.remove('hidden');
+        } else {
+          banner.classList.add('hidden');
+        }
+        return;
+      }
+
+      const diffDays = Math.floor((Date.now() - appState.lastBackupAt) / (1000 * 60 * 60 * 24));
+      if (diffDays >= 14) {
+        textEl.textContent = `前回のバックアップ保存から ${diffDays}日 経過しています。`;
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    function switchTab(tabName) {
+      const viewClock = document.getElementById('view-clock');
+      const viewAdmin = document.getElementById('view-admin');
+      const btnClock = document.getElementById('tab-clock');
+      const btnAdmin = document.getElementById('tab-admin');
+
+      if (tabName === 'clock') {
+        viewClock.classList.remove('hidden');
+        viewAdmin.classList.add('hidden');
+        btnClock.className = 'px-4 py-2.5 rounded-lg text-sm sm:text-base font-bold flex items-center gap-2 transition-all bg-blue-600 text-white shadow';
+        btnAdmin.className = 'px-4 py-2.5 rounded-lg text-sm sm:text-base font-bold flex items-center gap-2 transition-all text-slate-300 hover:text-white relative';
+        renderClockScreen();
+      } else {
+        viewClock.classList.add('hidden');
+        viewAdmin.classList.remove('hidden');
+        btnAdmin.className = 'px-4 py-2.5 rounded-lg text-sm sm:text-base font-bold flex items-center gap-2 transition-all bg-blue-600 text-white shadow relative';
+        btnClock.className = 'px-4 py-2.5 rounded-lg text-sm sm:text-base font-bold flex items-center gap-2 transition-all text-slate-300 hover:text-white';
+        checkBackupReminder();
+        refreshAllAdminViews();
+      }
+      updatePendingApprovalBadges();
+      lucide.createIcons();
+    }
+
+    function requestAdminAccess() {
+      if (isAdminAuthenticated) {
+        switchTab('admin');
+        return;
+      }
+      document.getElementById('pin-verify-input').value = '';
+      document.getElementById('pin-error-msg').classList.add('hidden');
+      const modal = document.getElementById('pin-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      setTimeout(() => document.getElementById('pin-verify-input').focus(), 100);
+    }
+
+    function closePinModal() {
+      const modal = document.getElementById('pin-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function verifyAdminPin() {
+      const input = document.getElementById('pin-verify-input').value;
+      if (input === appState.adminPin) {
+        isAdminAuthenticated = true;
+        closePinModal();
+        switchTab('admin');
+      } else {
+        document.getElementById('pin-error-msg').classList.remove('hidden');
+        document.getElementById('pin-verify-input').value = '';
+        document.getElementById('pin-verify-input').focus();
+      }
+    }
+
+    // =========================================================================
+    // 4. 打刻画面レンダリング & 従業員PIN認証・打刻・申請・本人履歴
+    // =========================================================================
+    function getTodayRecordForEmp(empId) {
+      const today = getTodayStr();
+      return appState.records.find(r => r.empId === empId && r.date === today) || null;
+    }
+
+    function getStatusMeta(status, category = '通常勤務') {
+      const cat = normalizeCategoryName(category);
+      if (cat === '有給') {
+        return { label: '有給', badge: 'bg-emerald-100 text-emerald-800 border-emerald-300', cardBorder: 'border-emerald-300 bg-emerald-50/30', dot: 'bg-emerald-600' };
+      }
+      if (cat === '欠勤') {
+        return { label: '欠勤', badge: 'bg-rose-100 text-rose-800 border-rose-300', cardBorder: 'border-rose-300 bg-rose-50/30', dot: 'bg-rose-600' };
+      }
+      if (cat === '特別休暇') {
+        return { label: '特別休暇', badge: 'bg-amber-100 text-amber-800 border-amber-300', cardBorder: 'border-amber-300 bg-amber-50/30', dot: 'bg-amber-600' };
+      }
+      switch (status) {
+        case 'WORKING':
+          return { label: '出勤中', badge: 'bg-blue-100 text-blue-800 border-blue-300', cardBorder: 'border-blue-400 ring-2 ring-blue-100', dot: 'bg-blue-600' };
+        case 'BREAK':
+          return { label: '休憩中', badge: 'bg-amber-100 text-amber-800 border-amber-300', cardBorder: 'border-amber-400 ring-2 ring-amber-100', dot: 'bg-amber-500' };
+        case 'FINISHED':
+          return { label: '退勤済', badge: 'bg-emerald-100 text-emerald-800 border-emerald-300', cardBorder: 'border-emerald-300 bg-slate-50/80', dot: 'bg-emerald-600' };
+        default:
+          return { label: '未出勤', badge: 'bg-slate-100 text-slate-600 border-slate-200', cardBorder: 'border-slate-200 hover:border-blue-300', dot: 'bg-slate-400' };
+      }
+    }
+
+    function renderClockScreen() {
+      const grid = document.getElementById('employee-grid');
+      grid.innerHTML = '';
+
+      const totalLabel = document.getElementById('emp-total-label');
+      if (totalLabel) totalLabel.textContent = `全${appState.employees.length}名`;
+
+      let counts = { UNSTARTED: 0, WORKING: 0, BREAK: 0, FINISHED: 0 };
+
+      appState.employees.forEach(emp => {
+        const rec = getTodayRecordForEmp(emp.id);
+        const category = rec ? normalizeCategoryName(rec.category) : '通常勤務';
+        const isFullLeave = NON_WORKING_CATEGORIES.includes(category);
+        const status = rec
+          ? (isFullLeave ? 'FINISHED' : (rec.status || (rec.clockOut ? 'FINISHED' : 'WORKING')))
+          : 'UNSTARTED';
+        counts[status] = (counts[status] || 0) + 1;
+
+        const unclosedPast = getUnclosedPastRecords(emp.id);
+        const meta = getStatusMeta(status, category);
+        const inTimeText = isFullLeave ? `区分: ${category}` : (rec && rec.clockIn ? `出勤 ${rec.clockIn}` : '出勤 --:--');
+        const outTimeText = isFullLeave ? (rec && rec.note ? escapeHtml(rec.note) : '終日休暇・欠勤') : (rec && rec.clockOut ? `退勤 ${rec.clockOut}` : '退勤 --:--');
+
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.onclick = () => openStampModal(emp.id);
+        card.className = `btn-press text-left bg-white rounded-2xl p-4 sm:p-5 shadow-sm border-2 transition-all flex flex-col justify-between min-h-[132px] ${meta.cardBorder}`;
+
+        const unclosedTag = unclosedPast.length > 0
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-300 mt-1">退勤忘れ(${unclosedPast.length}件)</span>`
+          : '';
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between w-full gap-2">
+            <div>
+              <span class="text-xs font-mono font-bold text-slate-400">${escapeHtml(emp.code)}</span>
+              <div class="text-xl sm:text-2xl font-black text-slate-900 mt-0.5 tracking-tight">${escapeHtml(emp.name)}</div>
+              <div class="text-xs text-slate-500 mt-0.5">${escapeHtml(emp.dept || '')}</div>
+              ${unclosedTag}
+            </div>
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${meta.badge} shrink-0">
+              <span class="w-2 h-2 rounded-full ${meta.dot}"></span>
+              ${meta.label}
+            </span>
+          </div>
+          <div class="mt-4 pt-2.5 border-t border-slate-100 flex items-center justify-between w-full text-xs font-mono font-semibold text-slate-600">
+            <span>${inTimeText}</span>
+            <span>${outTimeText}</span>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+
+      document.getElementById('count-unstarted').innerHTML = `${counts.UNSTARTED}<span class="text-xs font-normal ml-0.5">名</span>`;
+      document.getElementById('count-working').innerHTML = `${counts.WORKING}<span class="text-xs font-normal ml-0.5">名</span>`;
+      document.getElementById('count-break').innerHTML = `${counts.BREAK}<span class="text-xs font-normal ml-0.5">名</span>`;
+      document.getElementById('count-finished').innerHTML = `${counts.FINISHED}<span class="text-xs font-normal ml-0.5">名</span>`;
+
+      renderTodayLogs();
+      updatePendingApprovalBadges();
+    }
+
+    function renderTodayLogs() {
+      const today = getTodayStr();
+      const logs = appState.punchLogs.filter(l => l.date === today);
+      const container = document.getElementById('today-logs');
+      document.getElementById('today-log-count').textContent = `${logs.length}件`;
+
+      if (logs.length === 0) {
+        container.innerHTML = `<div class="py-6 text-center text-slate-400 text-xs">本日の打刻履歴はまだありません</div>`;
+        return;
+      }
+
+      container.innerHTML = logs.map(log => {
+        let badgeColor = 'bg-slate-100 text-slate-700';
+        if (log.actionLabel === '出勤') badgeColor = 'bg-blue-100 text-blue-800';
+        if (log.actionLabel === '退勤') badgeColor = 'bg-emerald-100 text-emerald-800';
+        if (log.actionLabel.includes('休憩')) badgeColor = 'bg-amber-100 text-amber-800';
+
+        return `
+          <div class="py-2.5 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <span class="font-mono font-bold text-slate-700">${log.time}</span>
+              <span class="px-2.5 py-0.5 rounded-md text-xs font-bold ${badgeColor}">${log.actionLabel}</span>
+              <span class="font-bold text-slate-800">${escapeHtml(log.empName)}</span>
+            </div>
+            <span class="text-xs text-slate-400 font-mono">打刻完了</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openStampModal(empId) {
+      selectedEmpIdForModal = empId;
+      currentEmpPinBuffer = '';
+      isEmpPinAuthenticated = false;
+
+      const emp = appState.employees.find(e => e.id === empId);
+      if (!emp) return;
+
+      const rec = getTodayRecordForEmp(empId);
+      const category = rec ? normalizeCategoryName(rec.category) : '通常勤務';
+      const isFullLeave = NON_WORKING_CATEGORIES.includes(category);
+      const status = rec ? (isFullLeave ? 'FINISHED' : (rec.status || (rec.clockOut ? 'FINISHED' : 'WORKING'))) : 'UNSTARTED';
+      const meta = getStatusMeta(status, category);
+
+      document.getElementById('modal-emp-code').textContent = `社員番号: ${emp.code}`;
+      document.getElementById('modal-emp-name').textContent = emp.name;
+
+      const unclosedPast = getUnclosedPastRecords(empId);
+      const alertBox = document.getElementById('modal-unclosed-alert');
+      if (unclosedPast.length > 0) {
+        document.getElementById('modal-unclosed-dates').textContent = unclosedPast.map(r => r.date).join(', ');
+        alertBox.classList.remove('hidden');
+      } else {
+        alertBox.classList.add('hidden');
+      }
+
+      const badgeEl = document.getElementById('modal-emp-status-badge');
+      badgeEl.textContent = meta.label;
+      badgeEl.className = `mt-1 inline-block px-3 py-1 rounded-full text-sm font-bold border ${meta.badge}`;
+
+      const summaryEl = document.getElementById('modal-today-summary');
+      if (rec) {
+        const breakModeNote = appState.settings?.breakMode === 'auto' ? '（自動控除ON）' : '';
+        summaryEl.innerHTML = `
+          <span>区分: <strong>${category}</strong></span>
+          <span>出勤: <strong>${rec.clockIn || '--:--'}</strong></span>
+          <span>退勤: <strong>${rec.clockOut || '--:--'}</strong></span>
+          <span>休憩: <strong>${rec.breakMinutes || 0}分${breakModeNote}</strong></span>
+        `;
+      } else {
+        summaryEl.innerHTML = `<span>本日の打刻記録はまだありません</span>`;
+      }
+
+      const btnIn = document.getElementById('btn-clock-in');
+      const btnOut = document.getElementById('btn-clock-out');
+      const btnBreakStart = document.getElementById('btn-break-start');
+      const btnBreakEnd = document.getElementById('btn-break-end');
+
+      btnIn.disabled = (status !== 'UNSTARTED');
+      btnOut.disabled = (status !== 'WORKING');
+      btnBreakStart.disabled = (status !== 'WORKING');
+      btnBreakEnd.disabled = (status !== 'BREAK');
+
+      document.getElementById('modal-step-pin').classList.remove('hidden');
+      document.getElementById('modal-step-actions').classList.add('hidden');
+      document.getElementById('modal-step-request').classList.add('hidden');
+      document.getElementById('modal-step-history').classList.add('hidden');
+      document.getElementById('emp-pin-error').classList.add('opacity-0');
+      updateEmpPinSlotsUI();
+
+      updateLiveClocks();
+      const modal = document.getElementById('stamp-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      lucide.createIcons();
+    }
+
+    function updateEmpPinSlotsUI() {
+      const slots = document.querySelectorAll('#emp-pin-display [data-pin-slot]');
+      slots.forEach((slot, idx) => {
+        if (idx < currentEmpPinBuffer.length) {
+          slot.textContent = '●';
+          slot.classList.add('border-blue-600', 'bg-blue-50', 'text-blue-700');
+          slot.classList.remove('border-slate-300', 'bg-slate-50', 'text-slate-900');
+        } else {
+          slot.textContent = '';
+          slot.classList.remove('border-blue-600', 'bg-blue-50', 'text-blue-700');
+          slot.classList.add('border-slate-300', 'bg-slate-50', 'text-slate-900');
+        }
+      });
+    }
+
+    function appendEmpPinDigit(digit) {
+      if (!selectedEmpIdForModal || isEmpPinAuthenticated) return;
+      if (currentEmpPinBuffer.length >= 4) return;
+
+      document.getElementById('emp-pin-error').classList.add('opacity-0');
+      currentEmpPinBuffer += String(digit);
+      updateEmpPinSlotsUI();
+
+      if (currentEmpPinBuffer.length === 4) {
+        setTimeout(() => verifyEmpPinCode(), 90);
+      }
+    }
+
+    function backspaceEmpPinDigit() {
+      if (!selectedEmpIdForModal || isEmpPinAuthenticated) return;
+      currentEmpPinBuffer = currentEmpPinBuffer.slice(0, -1);
+      document.getElementById('emp-pin-error').classList.add('opacity-0');
+      updateEmpPinSlotsUI();
+    }
+
+    function clearEmpPinInput() {
+      if (!selectedEmpIdForModal || isEmpPinAuthenticated) return;
+      currentEmpPinBuffer = '';
+      document.getElementById('emp-pin-error').classList.add('opacity-0');
+      updateEmpPinSlotsUI();
+    }
+
+    function verifyEmpPinCode() {
+      const emp = appState.employees.find(e => e.id === selectedEmpIdForModal);
+      if (!emp) return;
+
+      const expectedPin = emp.pin || DEFAULT_EMP_PIN;
+      if (currentEmpPinBuffer === expectedPin) {
+        isEmpPinAuthenticated = true;
+        document.getElementById('modal-step-pin').classList.add('hidden');
+        document.getElementById('modal-step-actions').classList.remove('hidden');
+        lucide.createIcons();
+      } else {
+        const errEl = document.getElementById('emp-pin-error');
+        const displayEl = document.getElementById('emp-pin-display');
+        errEl.classList.remove('opacity-0');
+        displayEl.classList.remove('animate-shake');
+        void displayEl.offsetWidth;
+        displayEl.classList.add('animate-shake');
+        currentEmpPinBuffer = '';
+        updateEmpPinSlotsUI();
+      }
+    }
+
+    function closeStampModal() {
+      const modal = document.getElementById('stamp-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      selectedEmpIdForModal = null;
+      currentEmpPinBuffer = '';
+      isEmpPinAuthenticated = false;
+    }
+
+    function backToEmpActionsStep() {
+      document.getElementById('modal-step-request').classList.add('hidden');
+      document.getElementById('modal-step-history').classList.add('hidden');
+      document.getElementById('modal-step-actions').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function openEmpRequestStep() {
+      if (!selectedEmpIdForModal || !isEmpPinAuthenticated) return;
+      document.getElementById('emp-req-date').value = getTodayStr();
+      document.getElementById('emp-req-type').value = '有給';
+      document.getElementById('emp-req-time').value = '';
+      document.getElementById('emp-req-reason').value = '';
+      onEmpReqTypeChange();
+
+      document.getElementById('modal-step-actions').classList.add('hidden');
+      document.getElementById('modal-step-request').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function onEmpReqTypeChange() {
+      const reqType = document.getElementById('emp-req-type').value;
+      const timeWrap = document.getElementById('emp-req-time-wrap');
+      const timeLabel = document.getElementById('emp-req-time-label');
+      const timeInput = document.getElementById('emp-req-time');
+
+      if (reqType === '遅刻') {
+        timeWrap.classList.remove('hidden');
+        timeLabel.textContent = '出社予定時刻';
+        if (!timeInput.value) timeInput.value = '10:00';
+      } else if (reqType === '早退') {
+        timeWrap.classList.remove('hidden');
+        timeLabel.textContent = '早退予定時刻';
+        if (!timeInput.value) timeInput.value = '15:00';
+      } else {
+        timeWrap.classList.add('hidden');
+        timeInput.value = '';
+      }
+    }
+
+    function submitEmpLeaveRequest() {
+      if (!selectedEmpIdForModal || !isEmpPinAuthenticated) return;
+      const emp = appState.employees.find(e => e.id === selectedEmpIdForModal);
+      if (!emp) return;
+
+      const date = document.getElementById('emp-req-date').value;
+      const type = document.getElementById('emp-req-type').value;
+      const timeStr = document.getElementById('emp-req-time').value;
+      const reason = document.getElementById('emp-req-reason').value.trim();
+
+      if (!date) {
+        showToast('対象日を選択してください', 'alert-circle', 'text-amber-400');
+        return;
+      }
+
+      appState.leaveRequests.unshift({
+        id: 'req_' + Date.now() + '_' + emp.id,
+        createdAt: `${getTodayStr()} ${getNowTimeStr()}`,
+        empId: emp.id,
+        date,
+        type,
+        timeStr: timeStr || '',
+        reason: reason || '',
+        status: 'PENDING'
+      });
+
+      saveState();
+      playBeep();
+      closeStampModal();
+      updatePendingApprovalBadges();
+      showToast(`${emp.name} さんの「${type}」申請を受け付けました（管理者承認待ち）`);
+    }
+
+    function openEmpHistoryStep() {
+      if (!selectedEmpIdForModal || !isEmpPinAuthenticated) return;
+      const emp = appState.employees.find(e => e.id === selectedEmpIdForModal);
+      if (!emp) return;
+
+      const currentMonth = getCurrentMonthStr();
+      const period = getClosingPeriodDates(currentMonth);
+      const todayStr = getTodayStr();
+
+      let workDays = 0;
+      let totalWorkMins = 0;
+      let totalOvertimeMins = 0;
+      const rowsHtml = [];
+
+      period.dates.forEach(dObj => {
+        if (dObj.dateStr > todayStr) return;
+        const rec = appState.records.find(r => r.empId === emp.id && r.date === dObj.dateStr);
+        const isWeekend = (dObj.dayOfWeek === 0 || dObj.dayOfWeek === 6);
+
+        if (!rec && isWeekend) return;
+
+        const cat = rec ? normalizeCategoryName(rec.category) : '未打刻';
+        const m = rec ? calculateDailyMetrics(rec, emp.scheduledHours) : { workMins: 0, overtimeMins: 0 };
+        if (rec && rec.clockIn && rec.clockOut) {
+          workDays++;
+          totalWorkMins += m.workMins;
+          totalOvertimeMins += m.overtimeMins;
+        }
+
+        const isUnclosed = rec && rec.clockIn && !rec.clockOut && dObj.dateStr < todayStr;
+        const rowClass = isUnclosed ? 'bg-rose-50 text-rose-800' : '';
+
+        rowsHtml.push(`
+          <tr class="${rowClass}">
+            <td class="px-2.5 py-2 whitespace-nowrap">${dObj.dateStr.slice(5)} (${dObj.weekdayJp})</td>
+            <td class="px-2.5 py-2 font-sans font-bold">${escapeHtml(cat)}</td>
+            <td class="px-2.5 py-2">${rec?.clockIn || '-'}</td>
+            <td class="px-2.5 py-2">${isUnclosed ? '<span class="text-rose-600 font-bold">忘れ</span>' : (rec?.clockOut || '-')}</td>
+            <td class="px-2.5 py-2 text-right font-bold">${minutesToHHMM(m.workMins)}</td>
+            <td class="px-2.5 py-2 text-right text-amber-700">${minutesToHHMM(m.overtimeMins)}</td>
+          </tr>
+        `);
+      });
+
+      document.getElementById('emp-self-summary-bar').innerHTML = `
+        <div>
+          <div class="text-[11px] font-bold text-slate-500">出勤日数</div>
+          <div class="text-lg font-black text-slate-900">${workDays}<span class="text-xs font-normal ml-0.5">日</span></div>
+        </div>
+        <div>
+          <div class="text-[11px] font-bold text-slate-500">総実働時間</div>
+          <div class="text-lg font-mono font-black text-blue-700">${minutesToHHMM(totalWorkMins)}</div>
+        </div>
+        <div>
+          <div class="text-[11px] font-bold text-slate-500">残業合計</div>
+          <div class="text-lg font-mono font-black text-amber-700">${minutesToHHMM(totalOvertimeMins)}</div>
+        </div>
+      `;
+
+      document.getElementById('emp-self-history-tbody').innerHTML = rowsHtml.length > 0
+        ? rowsHtml.reverse().join('')
+        : `<tr><td colspan="6" class="py-6 text-center text-slate-400 font-sans">今月度の勤怠記録はまだありません</td></tr>`;
+
+      document.getElementById('modal-step-actions').classList.add('hidden');
+      document.getElementById('modal-step-history').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function executePunch(actionType) {
+      if (!selectedEmpIdForModal || !isEmpPinAuthenticated) return;
+      const emp = appState.employees.find(e => e.id === selectedEmpIdForModal);
+      if (!emp) return;
+
+      const today = getTodayStr();
+      const nowTime = getNowTimeStr();
+      let rec = getTodayRecordForEmp(emp.id);
+
+      let actionLabel = '';
+
+      if (actionType === 'CLOCK_IN') {
+        actionLabel = '出勤';
+        if (!rec) {
+          rec = {
+            id: 'rec_' + Date.now() + '_' + emp.id,
+            empId: emp.id,
+            date: today,
+            category: '通常勤務',
+            clockIn: nowTime,
+            clockOut: '',
+            breakMinutes: 0,
+            breakStartTemp: '',
+            note: '',
+            status: 'WORKING'
+          };
+          appState.records.push(rec);
+        } else {
+          rec.clockIn = nowTime;
+          rec.status = 'WORKING';
+        }
+      } else if (actionType === 'BREAK_START') {
+        actionLabel = '休憩開始';
+        if (rec) {
+          rec.breakStartTemp = nowTime;
+          rec.status = 'BREAK';
+        }
+      } else if (actionType === 'BREAK_END') {
+        actionLabel = '休憩終了';
+        if (rec) {
+          if (rec.breakStartTemp) {
+            const s = timeToMinutes(rec.breakStartTemp);
+            let e = timeToMinutes(nowTime);
+            if (e < s) e += 24 * 60;
+            const diff = Math.max(1, e - s);
+            rec.breakMinutes = (Number(rec.breakMinutes) || 0) + diff;
+            rec.breakStartTemp = '';
+          }
+          rec.status = 'WORKING';
+        }
+      } else if (actionType === 'CLOCK_OUT') {
+        actionLabel = '退勤';
+        if (rec) {
+          rec.clockOut = nowTime;
+          if (appState.settings?.breakMode === 'auto' && (!rec.breakMinutes || Number(rec.breakMinutes) === 0)) {
+            const m = calculateDailyMetrics(rec, emp.scheduledHours);
+            rec.breakMinutes = m.breakMins;
+          }
+          rec.status = 'FINISHED';
+        }
+      }
+
+      appState.punchLogs.unshift({
+        id: 'log_' + Date.now(),
+        timestamp: Date.now(),
+        date: today,
+        time: nowTime,
+        empId: emp.id,
+        empName: emp.name,
+        actionLabel: actionLabel
+      });
+
+      saveState();
+      playBeep();
+      closeStampModal();
+      renderClockScreen();
+      showToast(`${emp.name} さん：「${actionLabel}」（${nowTime}）を記録しました`);
+    }
+
+    function playBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.25);
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 5. 管理画面サブタブ切替 & 日次CSV出力（timecard_YYYY_MM_1.csv形式）
+    // =========================================================================
+    function switchAdminSubTab(subTab) {
+      const tabs = ['csv', 'approvals', 'records', 'employees', 'system'];
+      tabs.forEach(t => {
+        const view = document.getElementById(`admin-sub-${t}`);
+        const btn = document.getElementById(`subtab-${t}`);
+        if (t === subTab) {
+          view.classList.remove('hidden');
+          btn.className = 'px-4 py-2 rounded-xl text-sm font-bold bg-blue-600 text-white flex items-center gap-2';
+        } else {
+          view.classList.add('hidden');
+          btn.className = 'px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 flex items-center gap-2';
+        }
+      });
+      if (subTab === 'csv') renderCsvPreviewTable();
+      if (subTab === 'approvals') renderApprovalsTable();
+      if (subTab === 'records') renderRecordsTable();
+      if (subTab === 'employees') renderEmployeesMasterTable();
+      if (subTab === 'system') {
+        document.getElementById('admin-pin-input').value = appState.adminPin;
+        document.getElementById('setting-closing-day').value = appState.settings?.closingDay || 'end';
+        document.getElementById('setting-break-mode').value = appState.settings?.breakMode || 'manual';
+        document.getElementById('sample-target-month-label').textContent = document.getElementById('target-month').value;
+        document.getElementById('last-backup-label').textContent = appState.lastBackupAt
+          ? new Date(appState.lastBackupAt).toLocaleString('ja-JP')
+          : '未実施';
+      }
+      updatePendingApprovalBadges();
+      lucide.createIcons();
+    }
+
+    function onMonthChange() {
+      refreshAllAdminViews();
+    }
+
+    function refreshAllAdminViews() {
+      populateEmployeeFilters();
+      renderCsvPreviewTable();
+      renderApprovalsTable();
+      renderRecordsTable();
+      renderEmployeesMasterTable();
+      const targetMonth = document.getElementById('target-month').value;
+      const sampleLabel = document.getElementById('sample-target-month-label');
+      if (sampleLabel) sampleLabel.textContent = targetMonth;
+    }
+
+    function populateEmployeeFilters() {
+      const filterSelect = document.getElementById('filter-employee');
+      const modalSelect = document.getElementById('edit-record-emp');
+      const csvEmpSelect = document.getElementById('csv-target-emp');
+      const currentFilterVal = filterSelect ? filterSelect.value : 'ALL';
+      const currentCsvEmpVal = csvEmpSelect ? csvEmpSelect.value : 'ALL';
+
+      if (filterSelect) {
+        filterSelect.innerHTML = `<option value="ALL">全員表示（${appState.employees.length}名）</option>` +
+          appState.employees.map(e => `<option value="${e.id}">${escapeHtml(e.code)} : ${escapeHtml(e.name)}</option>`).join('');
+        filterSelect.value = currentFilterVal;
+      }
+      if (csvEmpSelect) {
+        csvEmpSelect.innerHTML = `<option value="ALL">全従業員まとめて1ファイル出力（${appState.employees.length}名）</option>` +
+          appState.employees.map(e => `<option value="${e.id}">${escapeHtml(e.code)} : ${escapeHtml(e.name)}</option>`).join('');
+        csvEmpSelect.value = currentCsvEmpVal;
+      }
+      if (modalSelect) {
+        modalSelect.innerHTML = appState.employees.map(e => `<option value="${e.id}">${escapeHtml(e.code)} : ${escapeHtml(e.name)}</option>`).join('');
+      }
+    }
+
+    function buildDailyTimecardRows(targetMonth, empFilterId = 'ALL') {
+      const period = getClosingPeriodDates(targetMonth);
+      const targetEmployees = empFilterId === 'ALL'
+        ? appState.employees
+        : appState.employees.filter(e => String(e.id) === String(empFilterId));
+
+      const rows = [];
+      const empSummaries = [];
+
+      targetEmployees.forEach(emp => {
+        let workDays = 0;
+        let totalWorkMins = 0;
+        let totalOvertimeMins = 0;
+
+        period.dates.forEach(dObj => {
+          const rec = appState.records.find(r => r.empId === emp.id && r.date === dObj.dateStr);
+          const isWeekend = (dObj.dayOfWeek === 0 || dObj.dayOfWeek === 6);
+
+          if (!rec) {
+            rows.push({
+              code: emp.code,
+              name: emp.name,
+              date: dObj.dateStr,
+              weekday: dObj.weekdayJp,
+              clockIn: '',
+              clockOut: '',
+              breakMins: 0,
+              workMins: 0,
+              overtimeMins: 0,
+              lateNightMins: 0,
+              status: isWeekend ? '休' : '未打刻'
+            });
+            return;
+          }
+
+          const cat = normalizeCategoryName(rec.category);
+          const isNonWorking = NON_WORKING_CATEGORIES.includes(cat);
+          const metrics = isNonWorking
+            ? { breakMins: 0, workMins: 0, regularMins: 0, overtimeMins: 0, lateNightMins: 0 }
+            : calculateDailyMetrics(rec, emp.scheduledHours);
+
+          if (!isNonWorking && rec.clockIn && rec.clockOut) {
+            workDays += 1;
+            totalWorkMins += metrics.workMins;
+            totalOvertimeMins += metrics.overtimeMins;
+          }
+
+          let csvStatus = cat;
+          if (!isNonWorking && !rec.clockIn && !rec.clockOut) {
+            csvStatus = isWeekend ? '休' : '未打刻';
+          } else if (!isNonWorking && rec.clockIn && !rec.clockOut) {
+            csvStatus = '退勤忘れ';
+          }
+
+          rows.push({
+            code: emp.code,
+            name: emp.name,
+            date: dObj.dateStr,
+            weekday: dObj.weekdayJp,
+            clockIn: isNonWorking ? '' : (rec.clockIn || ''),
+            clockOut: isNonWorking ? '' : (rec.clockOut || ''),
+            breakMins: isNonWorking ? 0 : metrics.breakMins,
+            workMins: isNonWorking ? 0 : metrics.workMins,
+            overtimeMins: isNonWorking ? 0 : metrics.overtimeMins,
+            lateNightMins: isNonWorking ? 0 : metrics.lateNightMins,
+            status: csvStatus
+          });
+        });
+
+        empSummaries.push({
+          emp,
+          workDays,
+          totalWorkMins,
+          totalOvertimeMins
+        });
+      });
+
+      return { period, rows, empSummaries };
+    }
+
+    function renderCsvPreviewTable() {
+      const targetMonth = document.getElementById('target-month').value;
+      const empFilterId = document.getElementById('csv-target-emp')?.value || 'ALL';
+      const { period, rows, empSummaries } = buildDailyTimecardRows(targetMonth, empFilterId);
+
+      const rangeLabel = document.getElementById('csv-period-range-label');
+      if (rangeLabel) rangeLabel.textContent = `${period.startStr} 〜 ${period.endStr}`;
+
+      const totalRowsLabel = document.getElementById('csv-total-rows-label');
+      if (totalRowsLabel) totalRowsLabel.textContent = `全 ${rows.length} 行`;
+
+      const cardsEl = document.getElementById('csv-employee-summary-cards');
+      if (cardsEl) {
+        cardsEl.innerHTML = empSummaries.map(s => `
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+            <div class="text-[11px] font-mono text-slate-400">${escapeHtml(s.emp.code)}</div>
+            <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(s.emp.name)}</div>
+            <div class="mt-1.5 flex items-center justify-between text-[11px] font-mono">
+              <span class="text-slate-600">出勤 <strong>${s.workDays}日</strong></span>
+              <span class="text-blue-700 font-bold">${minutesToHHMM(s.totalWorkMins)}</span>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      const tbody = document.getElementById('csv-preview-tbody');
+      if (!tbody) return;
+
+      const previewRows = rows.slice(0, 50);
+      tbody.innerHTML = previewRows.map(r => {
+        let statusClass = 'text-slate-700';
+        if (r.status === '休') statusClass = 'text-slate-400';
+        if (r.status === '未打刻') statusClass = 'text-amber-600';
+        if (r.status === '退勤忘れ' || r.status === '欠勤') statusClass = 'text-rose-600 font-bold';
+        if (r.status === '有給') statusClass = 'text-emerald-700 font-bold';
+
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="px-2.5 py-1.5 border-r border-slate-100">${escapeHtml(r.code)}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100 font-sans">${escapeHtml(r.name)}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100">${r.date}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100 text-center font-sans">${r.weekday}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100">${r.clockIn}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100">${r.clockOut}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100 text-right">${r.breakMins}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100 text-right font-bold">${r.workMins}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100 text-right text-amber-700">${r.overtimeMins}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-100 text-right text-indigo-700">${r.lateNightMins}</td>
+            <td class="px-2.5 py-1.5 font-sans ${statusClass}">${escapeHtml(r.status)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function exportDailyTimecardCSV() {
+      const targetMonth = document.getElementById('target-month').value;
+      const encodingType = document.getElementById('csv-encoding').value;
+      const includeHeader = document.getElementById('csv-include-header').value === 'yes';
+      const empFilterId = document.getElementById('csv-target-emp')?.value || 'ALL';
+
+      const { rows } = buildDailyTimecardRows(targetMonth, empFilterId);
+      const csvLines = [];
+
+      if (includeHeader) {
+        csvLines.push([
+          '社員番号',
+          '氏名',
+          '日付',
+          '曜日',
+          '出勤',
+          '退勤',
+          '休憩時間(分)',
+          '総労働時間(分)',
+          '残業時間(分)',
+          '深夜時間(分)',
+          'ステータス'
+        ].join(','));
+      }
+
+      rows.forEach(r => {
+        const line = [
+          r.code,
+          r.name,
+          r.date,
+          r.weekday,
+          r.clockIn,
+          r.clockOut,
+          r.breakMins,
+          r.workMins,
+          r.overtimeMins,
+          r.lateNightMins,
+          r.status
+        ].join(',');
+        csvLines.push(line);
+      });
+
+      const csvText = csvLines.join('\r\n') + '\r\n';
+      const [y, m] = targetMonth.split('-');
+      const empSuffix = empFilterId === 'ALL' ? '1' : empFilterId;
+      const fileName = `timecard_${y}_${m}_${empSuffix}.csv`;
+
+      if (encodingType === 'SJIS' && window.Encoding) {
+        const unicodeArray = Encoding.stringToCode(csvText);
+        const sjisArray = Encoding.convert(unicodeArray, { to: 'SJIS', from: 'UNICODE' });
+        const uint8Array = new Uint8Array(sjisArray);
+        triggerFileDownload(new Blob([uint8Array], { type: 'text/csv;charset=shift_jis' }), fileName);
+      } else {
+        const bom = new Uint8Array([0xEF, 0xBB, 0xBF]);
+        triggerFileDownload(new Blob([bom, csvText], { type: 'text/csv;charset=utf-8' }), fileName);
+      }
+
+      showToast(`日次CSV（${fileName}）を出力しました`);
+    }
+
+    function triggerFileDownload(blob, fileName) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    // =========================================================================
+    // 5.5 勤怠申請一覧・承認処理
+    // =========================================================================
+    function renderApprovalsTable() {
+      const filterStatus = document.getElementById('filter-approval-status')?.value || 'PENDING';
+      const tbody = document.getElementById('approvals-tbody');
+      if (!tbody) return;
+
+      let list = [...(appState.leaveRequests || [])];
+      if (filterStatus !== 'ALL') {
+        list = list.filter(req => req.status === filterStatus);
+      }
+
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-400 text-sm">該当する勤怠申請はありません</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map(req => {
+        const emp = appState.employees.find(e => e.id === req.empId) || { code: '---', name: '不明' };
+        let statusBadge = '<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">未承認</span>';
+        if (req.status === 'APPROVED') {
+          statusBadge = '<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">承認済</span>';
+        } else if (req.status === 'REJECTED') {
+          statusBadge = '<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-300">却下</span>';
+        }
+
+        const actionButtons = req.status === 'PENDING'
+          ? `
+            <button onclick="approveLeaveRequest('${req.id}')" class="btn-press px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold mr-1">承認して反映</button>
+            <button onclick="rejectLeaveRequest('${req.id}')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-rose-700 text-xs font-bold">却下</button>
+          `
+          : `<span class="text-xs text-slate-400">処理完了</span>`;
+
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="px-3 py-2.5 whitespace-nowrap">${statusBadge}</td>
+            <td class="px-3 py-2.5 font-mono text-xs text-slate-500 whitespace-nowrap">${escapeHtml(req.createdAt || '')}</td>
+            <td class="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">${escapeHtml(emp.name)}</td>
+            <td class="px-3 py-2.5 font-mono font-bold text-slate-700 whitespace-nowrap">${escapeHtml(req.date)}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap">
+              <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border ${getCategoryBadgeClass(req.type)}">${escapeHtml(req.type)}</span>
+            </td>
+            <td class="px-3 py-2.5 font-mono text-xs whitespace-nowrap">${req.timeStr ? escapeHtml(req.timeStr) : '-'}</td>
+            <td class="px-3 py-2.5 text-xs text-slate-700">${req.reason ? escapeHtml(req.reason) : '-'}</td>
+            <td class="px-3 py-2.5 text-center whitespace-nowrap">${actionButtons}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function approveLeaveRequest(reqId) {
+      const req = (appState.leaveRequests || []).find(r => r.id === reqId);
+      if (!req) return;
+
+      req.status = 'APPROVED';
+      const cat = normalizeCategoryName(req.type);
+      const isNonWorking = NON_WORKING_CATEGORIES.includes(cat);
+      const noteText = `[申請承認] ${req.type}${req.timeStr ? ' (' + req.timeStr + ')' : ''}${req.reason ? ' : ' + req.reason : ''}`;
+
+      let existingRec = appState.records.find(r => r.empId === req.empId && r.date === req.date);
+      if (existingRec) {
+        existingRec.category = cat;
+        if (isNonWorking) {
+          existingRec.clockIn = '';
+          existingRec.clockOut = '';
+          existingRec.breakMinutes = 0;
+          existingRec.status = 'FINISHED';
+        } else if (cat === '遅刻' && req.timeStr && !existingRec.clockIn) {
+          existingRec.clockIn = req.timeStr;
+        } else if (cat === '早退' && req.timeStr && !existingRec.clockOut) {
+          existingRec.clockOut = req.timeStr;
+          existingRec.status = 'FINISHED';
+        }
+        existingRec.note = existingRec.note ? `${existingRec.note} / ${noteText}` : noteText;
+      } else {
+        let clockIn = '';
+        let clockOut = '';
+        if (!isNonWorking) {
+          if (cat === '午前半休') {
+            clockIn = '13:00';
+            clockOut = '18:00';
+          } else if (cat === '午後半休') {
+            clockIn = '09:00';
+            clockOut = '13:00';
+          } else if (cat === '遅刻') {
+            clockIn = req.timeStr || '10:00';
+            clockOut = '18:00';
+          } else if (cat === '早退') {
+            clockIn = '09:00';
+            clockOut = req.timeStr || '15:00';
+          }
+        }
+        appState.records.push({
+          id: 'rec_req_' + Date.now(),
+          empId: req.empId,
+          date: req.date,
+          category: cat,
+          clockIn,
+          clockOut,
+          breakMinutes: 0,
+          breakStartTemp: '',
+          note: noteText,
+          status: isNonWorking || clockOut ? 'FINISHED' : 'UNSTARTED'
+        });
+      }
+
+      saveState();
+      updatePendingApprovalBadges();
+      renderApprovalsTable();
+      renderRecordsTable();
+      renderCsvPreviewTable();
+      showToast('申請を承認し、日次勤怠へ反映しました');
+    }
+
+    function rejectLeaveRequest(reqId) {
+      const req = (appState.leaveRequests || []).find(r => r.id === reqId);
+      if (!req) return;
+      req.status = 'REJECTED';
+      saveState();
+      updatePendingApprovalBadges();
+      renderApprovalsTable();
+      showToast('申請を却下しました');
+    }
+
+    // =========================================================================
+    // 6. 日次勤怠一覧・修正（勤務区分・備考メモ・未退勤ハイライト対応）
+    // =========================================================================
+    function renderRecordsTable() {
+      const targetMonth = document.getElementById('target-month').value;
+      const period = getClosingPeriodDates(targetMonth);
+      const empFilter = document.getElementById('filter-employee').value;
+      const catFilter = document.getElementById('filter-category') ? document.getElementById('filter-category').value : 'ALL';
+      const tbody = document.getElementById('records-tbody');
+      if (!tbody) return;
+      const todayStr = getTodayStr();
+
+      let filtered = appState.records.filter(r => r.date >= period.startStr && r.date <= period.endStr);
+      if (empFilter !== 'ALL') {
+        filtered = filtered.filter(r => String(r.empId) === String(empFilter));
+      }
+      if (catFilter !== 'ALL') {
+        filtered = filtered.filter(r => normalizeCategoryName(r.category) === catFilter);
+      }
+
+      filtered.sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return a.empId - b.empId;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-slate-400 text-sm">該当する勤怠データがありません</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(rec => {
+        const emp = appState.employees.find(e => e.id === rec.empId) || { code: '---', name: '不明', scheduledHours: 8.0 };
+        const category = normalizeCategoryName(rec.category);
+        const isNonWorking = NON_WORKING_CATEGORIES.includes(category);
+        const metrics = isNonWorking
+          ? { breakMins: 0, workMins: 0, regularMins: 0, overtimeMins: 0, lateNightMins: 0 }
+          : calculateDailyMetrics(rec, emp.scheduledHours);
+
+        const isUnclosedPast = !isNonWorking && rec.clockIn && !rec.clockOut && rec.date < todayStr;
+        const rowBg = isUnclosedPast ? 'bg-rose-50/70 hover:bg-rose-100/70' : 'hover:bg-slate-50';
+
+        const inDisp = isNonWorking ? '<span class="text-slate-300">-</span>' : (rec.clockIn || '<span class="text-rose-500 font-bold">未打刻</span>');
+        const outDisp = isNonWorking
+          ? '<span class="text-slate-300">-</span>'
+          : (rec.clockOut || (isUnclosedPast ? '<span class="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-bold">退勤忘れ</span>' : '<span class="text-amber-600 font-bold">勤務中</span>'));
+        const breakDisp = isNonWorking ? '<span class="text-slate-300">-</span>' : `${metrics.breakMins}分`;
+        const noteText = rec.note ? escapeHtml(rec.note) : '<span class="text-slate-300">-</span>';
+
+        return `
+          <tr class="${rowBg}">
+            <td class="px-3 py-2.5 font-mono font-semibold text-slate-700 whitespace-nowrap">${rec.date}</td>
+            <td class="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">${escapeHtml(emp.name)}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap">
+              <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border ${getCategoryBadgeClass(category)}">${escapeHtml(category)}</span>
+            </td>
+            <td class="px-3 py-2.5 font-mono whitespace-nowrap">${inDisp}</td>
+            <td class="px-3 py-2.5 font-mono whitespace-nowrap">${outDisp}</td>
+            <td class="px-3 py-2.5 font-mono whitespace-nowrap">${breakDisp}</td>
+            <td class="px-3 py-2.5 text-right font-mono font-bold whitespace-nowrap">${minutesToHHMM(metrics.workMins)}</td>
+            <td class="px-3 py-2.5 text-right font-mono text-amber-700 whitespace-nowrap">${minutesToHHMM(metrics.overtimeMins)}</td>
+            <td class="px-3 py-2.5 text-xs text-slate-600 max-w-[220px] truncate" title="${escapeHtml(rec.note || '')}">${noteText}</td>
+            <td class="px-3 py-2.5 text-center whitespace-nowrap">
+              <button onclick="openRecordModal('${rec.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-100 text-blue-700 text-xs font-bold mr-1">編集</button>
+              <button onclick="deleteRecordConfirm('${rec.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-rose-100 text-rose-700 text-xs font-bold">削除</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function onRecordCategoryChange() {
+      const cat = document.getElementById('edit-record-category').value;
+      const isNonWorking = NON_WORKING_CATEGORIES.includes(cat);
+      const wrapper = document.getElementById('edit-time-fields-wrapper');
+      const inEl = document.getElementById('edit-record-in');
+      const outEl = document.getElementById('edit-record-out');
+      const breakEl = document.getElementById('edit-record-break');
+
+      if (isNonWorking) {
+        wrapper.classList.add('opacity-50');
+        inEl.disabled = true;
+        outEl.disabled = true;
+        breakEl.disabled = true;
+        inEl.value = '';
+        outEl.value = '';
+        breakEl.value = 0;
+      } else {
+        wrapper.classList.remove('opacity-50');
+        inEl.disabled = false;
+        outEl.disabled = false;
+        breakEl.disabled = false;
+        if (!inEl.value) {
+          inEl.value = cat === '午前半休' ? '13:00' : '09:00';
+        }
+        if (!outEl.value) {
+          outEl.value = cat === '午後半休' ? '13:00' : '18:00';
+        }
+        if (cat === '午前半休' || cat === '午後半休') {
+          if (Number(breakEl.value) === 60) breakEl.value = 0;
+        } else if (Number(breakEl.value) === 0 && !document.getElementById('edit-record-id').value) {
+          breakEl.value = 60;
+        }
+      }
+    }
+
+    function appendRecordNoteTag(tagText) {
+      const noteInput = document.getElementById('edit-record-note');
+      const current = noteInput.value.trim();
+      if (!current) {
+        noteInput.value = tagText;
+      } else if (!current.includes(tagText)) {
+        noteInput.value = `${current} / ${tagText}`;
+      }
+    }
+
+    function openRecordModal(recordId = null) {
+      populateEmployeeFilters();
+      const modal = document.getElementById('record-modal');
+      const titleEl = document.getElementById('record-modal-title');
+
+      if (recordId) {
+        const rec = appState.records.find(r => r.id === recordId);
+        if (!rec) return;
+        titleEl.textContent = '勤怠データ・勤務区分の編集';
+        document.getElementById('edit-record-id').value = rec.id;
+        document.getElementById('edit-record-emp').value = rec.empId;
+        document.getElementById('edit-record-date').value = rec.date;
+        document.getElementById('edit-record-category').value = normalizeCategoryName(rec.category);
+        document.getElementById('edit-record-in').value = rec.clockIn || '';
+        document.getElementById('edit-record-out').value = rec.clockOut || '';
+        document.getElementById('edit-record-break').value = rec.breakMinutes ?? 60;
+        document.getElementById('edit-record-note').value = rec.note || '';
+      } else {
+        titleEl.textContent = '勤怠・休暇データの新規追加';
+        document.getElementById('edit-record-id').value = '';
+        document.getElementById('edit-record-emp').value = appState.employees[0]?.id || 1;
+        document.getElementById('edit-record-date').value = getTodayStr();
+        document.getElementById('edit-record-category').value = '通常勤務';
+        document.getElementById('edit-record-in').value = '09:00';
+        document.getElementById('edit-record-out').value = '18:00';
+        document.getElementById('edit-record-break').value = 60;
+        document.getElementById('edit-record-note').value = '';
+      }
+
+      onRecordCategoryChange();
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeRecordModal() {
+      const modal = document.getElementById('record-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function saveRecordModal() {
+      const id = document.getElementById('edit-record-id').value;
+      const empId = Number(document.getElementById('edit-record-emp').value);
+      const date = document.getElementById('edit-record-date').value;
+      const category = normalizeCategoryName(document.getElementById('edit-record-category').value);
+      const isNonWorking = NON_WORKING_CATEGORIES.includes(category);
+      const clockIn = isNonWorking ? '' : document.getElementById('edit-record-in').value;
+      const clockOut = isNonWorking ? '' : document.getElementById('edit-record-out').value;
+      const breakMinutes = isNonWorking ? 0 : (Number(document.getElementById('edit-record-break').value) || 0);
+      const note = document.getElementById('edit-record-note').value.trim();
+
+      if (!date) {
+        showToast('日付を入力してください', 'alert-circle', 'text-amber-400');
+        return;
+      }
+
+      const status = isNonWorking ? 'FINISHED' : (clockOut ? 'FINISHED' : (clockIn ? 'WORKING' : 'UNSTARTED'));
+
+      if (id) {
+        const rec = appState.records.find(r => r.id === id);
+        if (rec) {
+          rec.empId = empId;
+          rec.date = date;
+          rec.category = category;
+          rec.clockIn = clockIn;
+          rec.clockOut = clockOut;
+          rec.breakMinutes = breakMinutes;
+          rec.note = note;
+          rec.status = status;
+        }
+      } else {
+        appState.records.push({
+          id: 'rec_manual_' + Date.now(),
+          empId,
+          date,
+          category,
+          clockIn,
+          clockOut,
+          breakMinutes,
+          breakStartTemp: '',
+          note,
+          status
+        });
+      }
+
+      saveState();
+      closeRecordModal();
+      renderRecordsTable();
+      renderCsvPreviewTable();
+      showToast('勤怠データ（勤務区分・備考）を保存しました');
+    }
+
+    function deleteRecordConfirm(recordId) {
+      openConfirmModal('勤怠データの削除', 'この1日分の勤怠記録を削除してもよろしいですか？', () => {
+        appState.records = appState.records.filter(r => r.id !== recordId);
+        saveState();
+        renderRecordsTable();
+        renderCsvPreviewTable();
+        showToast('勤怠データを削除しました');
+      });
+    }
+
+    // =========================================================================
+    // 7. 従業員マスタ（社員追加・削除・打刻PIN管理）
+    // =========================================================================
+    function renderEmployeesMasterTable() {
+      const tbody = document.getElementById('employees-master-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = appState.employees.map((emp, idx) => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-3 py-2.5 font-mono font-bold text-slate-400">#${idx + 1}</td>
+          <td class="px-3 py-2.5">
+            <input type="text" data-emp-id="${emp.id}" data-field="code" value="${escapeHtml(emp.code)}"
+              class="w-full font-mono font-bold border border-slate-300 rounded-lg px-2.5 py-1.5 focus:border-blue-500">
+          </td>
+          <td class="px-3 py-2.5">
+            <input type="text" data-emp-id="${emp.id}" data-field="name" value="${escapeHtml(emp.name)}"
+              class="w-full font-bold border border-slate-300 rounded-lg px-2.5 py-1.5 focus:border-blue-500">
+          </td>
+          <td class="px-3 py-2.5">
+            <input type="text" data-emp-id="${emp.id}" data-field="dept" value="${escapeHtml(emp.dept || '')}"
+              class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 focus:border-blue-500">
+          </td>
+          <td class="px-3 py-2.5">
+            <input type="number" step="0.5" min="1" max="24" data-emp-id="${emp.id}" data-field="scheduledHours" value="${emp.scheduledHours}"
+              class="w-full font-mono text-right border border-slate-300 rounded-lg px-2.5 py-1.5 focus:border-blue-500">
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="flex items-center gap-1.5">
+              <input type="text" inputmode="numeric" maxlength="4" pattern="\\d{4}" data-emp-id="${emp.id}" data-field="pin" value="${escapeHtml(emp.pin || DEFAULT_EMP_PIN)}"
+                class="w-20 font-mono font-bold text-center tracking-widest border border-slate-300 rounded-lg px-2 py-1.5 focus:border-blue-500 bg-slate-50 focus:bg-white">
+              <button type="button" onclick="resetSingleEmployeePin(${emp.id})" title="初期PIN（1234）にリセット"
+                class="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold whitespace-nowrap">
+                1234に戻す
+              </button>
+            </div>
+          </td>
+          <td class="px-3 py-2.5 text-center">
+            <button type="button" onclick="deleteEmployeeConfirm(${emp.id})" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold">
+              削除
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function addNewEmployeeRow() {
+      const nextId = appState.employees.reduce((max, e) => Math.max(max, Number(e.id) || 0), 0) + 1;
+      const nextCode = `EMP${String(nextId).padStart(3, '0')}`;
+      appState.employees.push({
+        id: nextId,
+        code: nextCode,
+        name: `新入社員 ${nextId}`,
+        dept: '一般',
+        scheduledHours: 8.0,
+        pin: DEFAULT_EMP_PIN
+      });
+      saveState();
+      renderEmployeesMasterTable();
+      populateEmployeeFilters();
+      renderCsvPreviewTable();
+      showToast(`新しい社員枠（${nextCode}）を追加しました。氏名等を編集して保存してください。`);
+    }
+
+    function deleteEmployeeConfirm(empId) {
+      if (appState.employees.length <= 1) {
+        showToast('最低1名の従業員が必要です', 'alert-circle', 'text-amber-400');
+        return;
+      }
+      const emp = appState.employees.find(e => e.id === empId);
+      if (!emp) return;
+
+      openConfirmModal(
+        '従業員の削除',
+        `「${emp.name}（${emp.code}）」を従業員マスタから削除しますか？`,
+        () => {
+          appState.employees = appState.employees.filter(e => e.id !== empId);
+          saveState();
+          renderEmployeesMasterTable();
+          populateEmployeeFilters();
+          renderCsvPreviewTable();
+          showToast(`${emp.name} さんを削除しました`);
+        }
+      );
+    }
+
+    function resetSingleEmployeePin(empId) {
+      const emp = appState.employees.find(e => e.id === empId);
+      if (!emp) return;
+      emp.pin = DEFAULT_EMP_PIN;
+      const inputEl = document.querySelector(`#employees-master-tbody input[data-emp-id="${empId}"][data-field="pin"]`);
+      if (inputEl) inputEl.value = DEFAULT_EMP_PIN;
+      saveState();
+      showToast(`${emp.name} さんの打刻PINを初期値（${DEFAULT_EMP_PIN}）にリセットしました`);
+    }
+
+    function resetAllEmployeesPinConfirm() {
+      openConfirmModal(
+        '全員の打刻PINを初期化',
+        `全${appState.employees.length}名の打刻用PINコードを初期値（${DEFAULT_EMP_PIN}）にリセットしますか？`,
+        () => {
+          appState.employees.forEach(emp => {
+            emp.pin = DEFAULT_EMP_PIN;
+          });
+          saveState();
+          renderEmployeesMasterTable();
+          showToast(`全員の打刻PINを「${DEFAULT_EMP_PIN}」にリセットしました`);
+        }
+      );
+    }
+
+    function saveEmployeesMaster() {
+      const inputs = document.querySelectorAll('#employees-master-tbody input');
+      let hasInvalidPin = false;
+
+      inputs.forEach(inp => {
+        if (inp.dataset.field === 'pin') {
+          const val = inp.value.trim();
+          if (!/^\d{4}$/.test(val)) {
+            hasInvalidPin = true;
+            inp.classList.add('border-rose-500', 'bg-rose-50');
+          } else {
+            inp.classList.remove('border-rose-500', 'bg-rose-50');
+          }
+        }
+      });
+
+      if (hasInvalidPin) {
+        showToast('打刻PINは4桁の半角数字で入力してください', 'alert-circle', 'text-amber-400');
+        return;
+      }
+
+      inputs.forEach(inp => {
+        const empId = Number(inp.dataset.empId);
+        const field = inp.dataset.field;
+        const emp = appState.employees.find(e => e.id === empId);
+        if (emp) {
+          if (field === 'scheduledHours') {
+            emp[field] = parseFloat(inp.value) || 8.0;
+          } else {
+            emp[field] = inp.value.trim();
+          }
+        }
+      });
+      saveState();
+      populateEmployeeFilters();
+      renderCsvPreviewTable();
+      showToast('従業員マスタを保存しました');
+    }
+
+    // =========================================================================
+    // 8. システム設定・サンプルデータ・バックアップ
+    // =========================================================================
+    function saveSystemRules() {
+      const closingDay = document.getElementById('setting-closing-day').value;
+      const breakMode = document.getElementById('setting-break-mode').value;
+      appState.settings = { closingDay, breakMode };
+      saveState();
+      renderCsvPreviewTable();
+      renderRecordsTable();
+      showToast('締め日・休憩控除ルールを保存しました');
+    }
+
+    function updateAdminPin() {
+      const val = document.getElementById('admin-pin-input').value.trim();
+      if (!/^\d{4}$/.test(val)) {
+        showToast('4桁の半角数字を入力してください', 'alert-circle', 'text-amber-400');
+        return;
+      }
+      appState.adminPin = val;
+      saveState();
+      showToast('管理画面パスコードを更新しました');
+    }
+
+    function generateSampleMonthData() {
+      const targetMonth = document.getElementById('target-month').value;
+      const period = getClosingPeriodDates(targetMonth);
+
+      appState.records = appState.records.filter(r => r.date < period.startStr || r.date > period.endStr);
+
+      const todayStr = getTodayStr();
+
+      period.dates.forEach((dObj, dayIdx) => {
+        if (dObj.dayOfWeek === 0 || dObj.dayOfWeek === 6) return;
+        const dateStr = dObj.dateStr;
+        if (dateStr > todayStr) return;
+
+        const d = dayIdx + 1;
+        appState.employees.forEach((emp, idx) => {
+          if ((d + idx) % 23 === 0) {
+            appState.records.push({
+              id: `sample_${dateStr}_${emp.id}`,
+              empId: emp.id,
+              date: dateStr,
+              category: '有給',
+              clockIn: '',
+              clockOut: '',
+              breakMinutes: 0,
+              breakStartTemp: '',
+              note: '私用により有給休暇',
+              status: 'FINISHED'
+            });
+            return;
+          }
+          if ((d + idx) % 31 === 0) {
+            appState.records.push({
+              id: `sample_${dateStr}_${emp.id}`,
+              empId: emp.id,
+              date: dateStr,
+              category: '欠勤',
+              clockIn: '',
+              clockOut: '',
+              breakMinutes: 0,
+              breakStartTemp: '',
+              note: '体調不良のため欠勤',
+              status: 'FINISHED'
+            });
+            return;
+          }
+
+          if ((d + idx) % 17 === 0) {
+            appState.records.push({
+              id: `sample_${dateStr}_${emp.id}`,
+              empId: emp.id,
+              date: dateStr,
+              category: '午前半休',
+              clockIn: '13:00',
+              clockOut: '18:00',
+              breakMinutes: 0,
+              breakStartTemp: '',
+              note: '通院のため午前半休',
+              status: 'FINISHED'
+            });
+            return;
+          }
+
+          const startMinOffset = (idx * 3 + d) % 10;
+          const clockIn = `08:${String(50 + startMinOffset).padStart(2, '0')}`;
+          const overtimeAdd = ((d + idx) % 3 === 0) ? 90 : ((d + idx) % 4 === 0 ? 45 : 0);
+          const baseEndMins = (emp.scheduledHours === 7.0 ? 17 * 60 : 18 * 60) + overtimeAdd;
+          const clockOut = `${String(Math.floor(baseEndMins / 60)).padStart(2, '0')}:${String(baseEndMins % 60).padStart(2, '0')}`;
+
+          appState.records.push({
+            id: `sample_${dateStr}_${emp.id}`,
+            empId: emp.id,
+            date: dateStr,
+            category: '通常勤務',
+            clockIn,
+            clockOut,
+            breakMinutes: 60,
+            breakStartTemp: '',
+            note: overtimeAdd >= 90 ? '仕込み・片付け延長のため残業' : '',
+            status: 'FINISHED'
+          });
+        });
+      });
+
+      saveState();
+      renderCsvPreviewTable();
+      renderRecordsTable();
+      showToast(`${targetMonth} 度（${period.startStr}〜${period.endStr}）のテストデータを生成しました`);
+    }
+
+    function clearAllRecordsConfirm() {
+      openConfirmModal('全勤怠データの初期化', '保存されているすべての打刻記録・申請履歴を削除します。従業員マスタは残ります。よろしいですか？', () => {
+        appState.records = [];
+        appState.punchLogs = [];
+        appState.leaveRequests = [];
+        saveState();
+        updatePendingApprovalBadges();
+        renderCsvPreviewTable();
+        renderApprovalsTable();
+        renderRecordsTable();
+        showToast('全勤怠データを初期化しました');
+      });
+    }
+
+    function downloadBackupJSON() {
+      appState.lastBackupAt = Date.now();
+      saveState();
+      checkBackupReminder();
+
+      const lastLabel = document.getElementById('last-backup-label');
+      if (lastLabel) lastLabel.textContent = new Date(appState.lastBackupAt).toLocaleString('ja-JP');
+
+      const jsonStr = JSON.stringify(appState, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `timeclock_backup_${getTodayStr()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('バックアップファイルを保存しました');
+    }
+
+    function restoreBackupJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (parsed && Array.isArray(parsed.employees)) {
+            appState = parsed;
+            saveState();
+            checkBackupReminder();
+            updatePendingApprovalBadges();
+            refreshAllAdminViews();
+            showToast('バックアップからデータを復元しました');
+          } else {
+            showToast('無効なバックアップファイルです', 'alert-circle', 'text-rose-400');
+          }
+        } catch (err) {
+          showToast('ファイルの読み込みに失敗しました', 'alert-circle', 'text-rose-400');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    // =========================================================================
+    // 9. UIヘルパー（トースト・確認モーダル・XSSエスケープ）
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(message, iconName = 'check-circle', colorClass = 'text-emerald-400') {
+      const toast = document.getElementById('toast');
+      const msgEl = document.getElementById('toast-message');
+      const iconEl = document.getElementById('toast-icon');
+
+      msgEl.textContent = message;
+      iconEl.setAttribute('data-lucide', iconName);
+      iconEl.className = `w-6 h-6 ${colorClass}`;
+      lucide.createIcons();
+
+      toast.classList.remove('opacity-0', 'translate-y-4');
+      toast.classList.add('opacity-100', 'translate-y-0');
+
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-4');
+        toast.classList.remove('opacity-100', 'translate-y-0');
+      }, 3200);
+    }
+
+    let confirmCallback = null;
+    function openConfirmModal(title, message, onOk) {
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      confirmCallback = onOk;
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeConfirmModal() {
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      confirmCallback = null;
+    }
+
+    document.getElementById('confirm-ok-btn').addEventListener('click', () => {
+      if (confirmCallback) confirmCallback();
+      closeConfirmModal();
+    });
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    document.getElementById('pin-verify-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') verifyAdminPin();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const stampModal = document.getElementById('stamp-modal');
+      if (stampModal.classList.contains('hidden') || isEmpPinAuthenticated) return;
+      if (/^[0-9]$/.test(e.key)) {
+        appendEmpPinDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        backspaceEmpPinDigit();
+      } else if (e.key === 'Escape') {
+        closeStampModal();
+      }
+    });
+
+    // =========================================================================
+    // アプリケーション起動
+    // =========================================================================
+    window.onload = function() {
+      loadState();
+      document.getElementById('target-month').value = getCurrentMonthStr();
+      updateLiveClocks();
+      setInterval(updateLiveClocks, 1000);
+      renderClockScreen();
+      lucide.createIcons();
+    };
+  </script>
+</body>
+</html>
